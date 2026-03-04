@@ -131,7 +131,8 @@ void loop(){
   if(millis() - last_ble_poll >= 2000) {
     last_ble_poll = millis();
     Serial.println("Polling BMS data...");
-    bleGatherPackets();
+    // bleGatherPackets();
+    handleBLE();
   }
   
   // Periodic MQTT updates and WiFi check every 10 seconds

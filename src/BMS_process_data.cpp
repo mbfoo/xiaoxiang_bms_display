@@ -12,6 +12,8 @@ packCellInfoStruct packCellInfo;
 unsigned long bms_last_update_time=0;
 bool bms_status;
 
+void hexDump(const char *data, uint32_t dataSize);
+
 bool isPacketValid(byte *packet) //check if packet is valid
 {
     if (packet == nullptr){
@@ -165,7 +167,7 @@ bool bleCollectPacket(char *data, uint32_t dataSize) // reconstruct packet, call
     
     static uint32_t totalDataSize = 0;
     bool retVal = false;
-    //hexDump(data,dataSize);
+    hexDump(data,dataSize);
       
     if(totalDataSize + dataSize > sizeof(packetbuff)){
       Serial.printf("ERROR: datasize is overlength.");
@@ -231,7 +233,7 @@ bool bmsRequestCellInfo(){
     return sendCommand(data, sizeof(data));
 }
 
-/*
+
 void printBasicInfo() //debug all data to uart
 {
     Serial.printf("Total voltage: %f\n", (float)packBasicInfo.Volts / 1000);
@@ -259,7 +261,7 @@ void printCellInfo() //debug all data to uart
     Serial.printf("Average cell volt: %f\n", (float)packCellInfo.CellAvg / 1000);
     Serial.println();
 }
-
+/*
 void constructBigString() //debug all data to uart
 {
     stringBuffer[0] = '\0'; //clear old data
@@ -285,6 +287,7 @@ void constructBigString() //debug all data to uart
     snprintf(stringBuffer, STRINGBUFFERSIZE, "Average cell volt: %f\n", (float)packCellInfo.CellAvg / 1000);
     snprintf(stringBuffer, STRINGBUFFERSIZE, "\n");
 }
+*/
 
 void hexDump(const char *data, uint32_t dataSize) //debug function
 {
@@ -296,7 +299,7 @@ void hexDump(const char *data, uint32_t dataSize) //debug function
     }
     Serial.println("");
 }
-*/
+
 
 int16_t two_ints_into16(int highbyte, int lowbyte) // turns two bytes into a single long integer
 {
