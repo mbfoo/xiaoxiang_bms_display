@@ -30,5 +30,6 @@ bool sendCommand(uint8_t *data, uint32_t dataLen);
 bool bleCollectPacket(char *data, uint32_t dataSize);
 bool bmsRequestBasicInfo();
 bool bmsRequestCellInfo();
+void blePeriodicPoll();  // New function for periodic polling
 
 #endif /* BLE_H_ */

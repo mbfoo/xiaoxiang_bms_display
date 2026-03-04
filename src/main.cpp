@@ -1,6 +1,7 @@
 /*
- * Xiaoxiang BMS to MQTT via WiFi
+ * Xiaoxiang BMS to MQTT via WiFi with HTTP Interface
  * by Bas Vermulst - https://github.com/BeaverUI/ESP32-BluetoothBMS2MQTT
+ * Enhanced with HTTP interface, periodic BLE polling, and watchdog timer
  * 
  * Based on original work from https://github.com/kolins-cz/Smart-BMS-Bluetooth-ESP32/blob/master/README.md
  * 
@@ -45,105 +46,121 @@
 #include "BMS_process_data.h"
 #include "EasyFunctions.h"
 #include "MqttFunctions.h"
+#include "HttpServer.h"
+#include "Watchdog.h"
 
 #include <WiFi.h> // for WiFi
 #include <BLEDevice.h> // for BLE
 #include <MQTT.h> // for MQTT
 #include <WiFiClient.h> // for MQTT
+#include <WebServer.h> // for HTTP server
 
 #include <driver/adc.h> // to read ESP battery voltage
 #include <rom/rtc.h> // to get reset reason
 
+// Create global WebServer instance
+WebServer server(80);
 
 WiFiClient wificlient_mqtt;
 MQTTClient mqttclient;
 
-
 // Other stuff
 float battery_voltage=0; // internal battery voltage
-hw_timer_t * wd_timer = NULL;
 
-void enableWatchdogTimer();
 void getEspBatteryVoltage(void);
 void handleMQTTreceive(String &topic, String &payload);
 void handleMQTT(void);
 String GetResetReason(int core);
 
 void setup(){
-  // use a watchdog to set the sleep timer, this avoids issues with the crashing BLE stack
-  // at some point we should smash this bug, but for now this workaround ensures reliable operation
-  enableWatchdogTimer();
-  
   Serial.begin(115200);
+  delay(500);
+  Serial.println("\n\n=== BMS Interface Starting ===\n");
   
-  // connect BLE, gather data from BMS, then disconnect and unload BLE
-  bleGatherPackets();
-  
+  // Initialize watchdog (30 second timeout)
+  watchdogInit(30000);
+  Serial.println("Watchdog initialized");
   
   // Start networking
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  // optional: fixed IP address, it is recommended to assign a fixed IP via the DHCP server instead
-  // IPAddress ip(192,168,1,31); IPAddress gateway(192,168,1,1); IPAddress subnet(255,255,0,0); WiFi.config(ip, gateway, subnet);
-  Serial.print("Attempting to connect to WiFi...");
-  while (WiFi.status() != WL_CONNECTED) {Serial.print("."); delay(1000);} Serial.println("");
-  Serial.println("Connected");
-  Serial.println("IP address: " + IPAddressString(WiFi.localIP()));
-
+  Serial.print("Connecting to WiFi");
+  int wifi_attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && wifi_attempts < 20) {
+    Serial.print(".");
+    delay(500);
+    watchdogFeed();
+    wifi_attempts++;
+  }
+  
+  if(WiFi.status() == WL_CONNECTED) {
+    Serial.println(" Connected!");
+    Serial.println("IP address: " + IPAddressString(WiFi.localIP()));
+  } else {
+    Serial.println(" Failed to connect!");
+  }
   
   getEspBatteryVoltage();
-
 
   // Start MQTT
   mqttclient.begin(MQTTSERVER, wificlient_mqtt);
   mqttclient.onMessage(handleMQTTreceive);
   MQTTconnect();
-  handleMQTT();
   
-  MqttDebug("All done, disconnecting.");
-
-  Serial.println("All done, disconnecting.");
-
-  // reset error handling
-  bool unexpected_error=false;
-  if((GetResetReason(0) == String("SW_RESET")) || (GetResetReason(0) == String("SW_CPU_RESET"))) {
-    MqttDebug("ERROR: Software-reset of CPU! Something messed up.");
-  }
-
-  MqttPublishDebug();
-
-  delay(1000); // give it 1 second to flush everything
+  // Start HTTP Server
+  httpServerInit();
   
-  mqttclient.disconnect();
-  WiFi.disconnect();
-  Serial.flush();
-
-  // done, now we wait for the wdt timer interrupt that puts us in deep sleep
+  // Do initial BLE gathering
+  Serial.println("Performing initial BLE data gathering...");
+  bleGatherPackets();
+  
+  Serial.println("Setup complete!");
+  watchdogFeed();
 }
 
 
 // === Main stuff ====
 void loop(){
-
+  watchdogFeed();
+  
+  // Handle HTTP requests
+  server.handleClient();
+  
+  // Periodic BLE polling every 2 seconds
+  static unsigned long last_ble_poll = 0;
+  if(millis() - last_ble_poll >= 2000) {
+    last_ble_poll = millis();
+    Serial.println("Polling BMS data...");
+    bleGatherPackets();
+  }
+  
+  // Periodic MQTT updates and WiFi check every 10 seconds
+  static unsigned long last_mqtt_update = 0;
+  if(millis() - last_mqtt_update >= 10000) {
+    last_mqtt_update = millis();
+    
+    // Check WiFi connection
+    if(WiFi.status() != WL_CONNECTED){
+      Serial.println("WiFi disconnected. Reconnecting...");
+      WiFi.reconnect();
+    } else {
+      // Update battery voltage
+      getEspBatteryVoltage();
+      
+      // MQTT connection and publish
+      if(!mqttclient.connected()){
+        MQTTconnect();
+      }
+      handleMQTT();
+    }
+  }
+  
+  // Keep MQTT connection alive
+  mqttclient.loop();
+  
+  delay(10);  // Small delay to prevent watchdog timeout
 }
 
-
-// enable watchdog timer -- a very ugly hack to overcome crashes of the BLE stack
-// (desperate times ask for desperate measures)
-void enableWatchdogTimer(){
-//   wd_timer = timerBegin(0, 80, true);  
-//   timerAttachInterrupt(wd_timer, &WatchDogTimeoutHandler, true);
-//   timerAlarmWrite(wd_timer, WATCHDOG_TIMEOUT*1e3, false);
-//   timerAlarmEnable(wd_timer);
-}
-
-
-// WDT handler to put ESP in deep sleep after data has been obtained
-void ARDUINO_ISR_ATTR WatchDogTimeoutHandler()
-{ 
-  esp_sleep_enable_timer_wakeup((BMS_POLLING_INTERVAL - WATCHDOG_TIMEOUT) * 1e3); // standby period is in ms, function accepts us
-  esp_deep_sleep_start(); // sweet dreams
-}
 
 
 // read voltage of onboard battery
@@ -158,20 +175,8 @@ void getEspBatteryVoltage(void){
 // ===== Handles for MQTT =====
 // handle connection and send messages at intervals
 void handleMQTT(void){
-  if(WiFi.status() != WL_CONNECTED){
-    Serial.println("WiFi disconnected. Reconnecting.");
-  }
-  while(WiFi.status() != WL_CONNECTED) {
-    Serial.print(".");
-    delay(1000);
-  }
-  
-  if (!mqttclient.connected()){
-    MQTTconnect();
-  }
-
   // Send MQTT message
-  Serial.println("Sending MQTT update");
+  Serial.println("Publishing MQTT updates");
 
   mqttclient.publish(GetTopic("ip"), IPAddressString(WiFi.localIP()));
   mqttclient.publish(GetTopic("free-heap"), String(ESP.getFreeHeap()));
@@ -204,6 +209,61 @@ void handleMQTT(void){
   MqttPublishDebug();
   
   mqttclient.loop();
+}
+
+
+// HTTP API endpoint for JSON data
+void handleHttpApiData() {
+  String json = "{";
+  
+  // System status
+  json += "\"bms_status\":" + String(bms_status ? "true" : "false") + ",";
+  json += "\"battery_voltage\":" + String(battery_voltage, 2) + ",";
+  json += "\"free_heap\":" + String(ESP.getFreeHeap()) + ",";
+  json += "\"max_heap\":" + String(xPortGetMinimumEverFreeHeapSize()) + ",";
+  
+  // Network info
+  json += "\"ip_address\":\"" + IPAddressString(WiFi.localIP()) + "\",";
+  json += "\"ssid\":\"" + WiFi.SSID() + "\",";
+  json += "\"rssi\":" + String(WiFi.RSSI()) + ",";
+  
+  // Timing
+  json += "\"runtime\":" + String(millis()/1000) + ",";
+  json += "\"last_update\":" + String(bms_last_update_time/1000) + ",";
+  
+  if(bms_status) {
+    // Pack info
+    json += "\"voltage\":" + String(packBasicInfo.Volts) + ",";
+    json += "\"current\":" + String(packBasicInfo.Amps) + ",";
+    json += "\"power\":" + String(packBasicInfo.Watts) + ",";
+    json += "\"num_cells\":" + String(packCellInfo.NumOfCells) + ",";
+    json += "\"soc\":" + String(packBasicInfo.CapacityRemainPercent) + ",";
+    json += "\"temp1\":" + String(packBasicInfo.Temp1) + ",";
+    json += "\"temp2\":" + String(packBasicInfo.Temp2) + ",";
+    
+    // Cell info
+    json += "\"cell_min\":" + String(packCellInfo.CellMin) + ",";
+    json += "\"cell_max\":" + String(packCellInfo.CellMax) + ",";
+    json += "\"cell_diff\":" + String(packCellInfo.CellDiff) + ",";
+    json += "\"cell_avg\":" + String(packCellInfo.CellAvg) + ",";
+    json += "\"cell_voltages\":[";
+    for(int i = 0; i < packCellInfo.NumOfCells; i++) {
+      json += String(packCellInfo.CellVolt[i]);
+      if(i < packCellInfo.NumOfCells - 1) json += ",";
+    }
+    json += "],";
+    
+    // Balance info
+    json += "\"balance_code_low\":" + String(packBasicInfo.BalanceCodeLow) + ",";
+    json += "\"balance_code_high\":" + String(packBasicInfo.BalanceCodeHigh) + ",";
+    json += "\"mosfet_status\":" + String(packBasicInfo.MosfetStatus);
+  } else {
+    json += "\"voltage\":0,\"current\":0,\"power\":0,\"num_cells\":0,\"soc\":0,\"temp1\":0,\"temp2\":0,\"cell_min\":0,\"cell_max\":0,\"cell_diff\":0,\"cell_avg\":0,\"cell_voltages\":[],\"balance_code_low\":0,\"balance_code_high\":0,\"mosfet_status\":0";
+  }
+  
+  json += "}";
+  
+  server.send(200, "application/json", json);
 }
 
 

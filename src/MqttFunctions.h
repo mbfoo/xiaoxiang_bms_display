@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <MQTT.h>
 
+extern MQTTClient mqttclient;
+
 // Function declarations
 int MQTTconnect();
 void MqttDebug(const char* msg);

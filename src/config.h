@@ -9,7 +9,7 @@
 // BLE
 #define BLE_PACKETSRECEIVED_BEFORE_STANDBY 0b11 // packets to gather before disconnecting
 
-#define BLE_MIN_RSSI -75 // minimum signal strength before connection is attempted
+#define BLE_MIN_RSSI -95 // minimum signal strength before connection is attempted
 #define BLE_NAME "***REMOVED***" // name of BMS
 #define BLE_ADDRESS "a5:c2:37:64:7b:a8" // address of BMS
 

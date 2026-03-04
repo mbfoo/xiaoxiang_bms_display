@@ -191,7 +191,7 @@ void handleBLE(){
     }else if ((!doConnect)&&(doScan)){
       // we are not connected, so we can scan for devices
       MqttDebug("BLE: not connected, starting scan");
-      Serial.print("BLE is not connected, starting scan");
+      Serial.println("BLE is not connected, starting scan");
 
       // Disconnect client
       if((pClient != nullptr)&&(pClient->isConnected())){
@@ -367,4 +367,20 @@ bool sendCommand(uint8_t *data, uint32_t dataLen){
   }else{
     return false;
   }
+}
+
+// Periodic polling function - called every 2 seconds to fetch BMS data
+void blePeriodicPoll(){
+  static unsigned long last_poll_time = 0;
+  unsigned long current_time = millis();
+  
+  // Only poll every 2 seconds
+  if(current_time - last_poll_time < 2000){
+    return;
+  }
+  
+  last_poll_time = current_time;
+  
+  // Start BLE gathering process
+  bleGatherPackets();
 }
