@@ -6,6 +6,7 @@
 #include "soc_limiter.h"
 #include "web_server.h"
 #include "watchdog.h"
+#include "mqtt_client.h"
 
 void setup() {
     Serial.begin(115200);
@@ -23,6 +24,7 @@ void setup() {
     batEstInit();         // uses default tau = BAT_EST_TAU_S (30 s)
     socLimiterInit();
     webServerInit();
+    mqttInit();
 }
 
 void loop() {
@@ -32,6 +34,7 @@ void loop() {
     batEstTask();   // non-blocking, recalculates every BAT_EST_UPDATE_INTERVAL_MS
     socLimiterTask();   // evaluates every SOC_LIMITER_CHECK_INTERVAL_MS
     webServerTask();   // non-blocking handleClient()
+    mqttTask();
 
     // ── Example: consume BMS data from another module ────────────────────────
     static uint32_t lastPrint = 0;
@@ -41,6 +44,7 @@ void loop() {
         batEstPrint();
         socLimiterPrint();
         watchdogPrint();
+        mqttPrint();
         lastPrint = millis();
         
         if (bmsIsDataValid()) {
@@ -52,32 +56,5 @@ void loop() {
                         bmsGetCellVoltage(0));
         }
     }
-
-    static uint32_t lastDemo = 0;
-
-    // Example: after 15 s connected and data valid, toggle FETs as a demo
-    // if (bmsIsDataValid() && millis() - lastDemo >= 15000) {
-    //     lastDemo = millis();
-
-    //     static uint8_t step = 0;
-    //     switch (step++ % 4) {
-    //         case 0:
-    //             Serial.println("[MAIN] Demo: both FETs ON");
-    //             bmsSetFets(true, true);
-    //             break;
-    //         case 1:
-    //             Serial.println("[MAIN] Demo: charge FET OFF");
-    //             bmsSetChargeFet(false);
-    //             break;
-    //         case 2:
-    //             Serial.println("[MAIN] Demo: discharge FET OFF (charge ON)");
-    //             bmsSetDischargeFet(false);
-    //             break;
-    //         case 3:
-    //             Serial.println("[MAIN] Demo: both FETs OFF");
-    //             bmsSetFets(false, false);
-    //             break;
-    //     }
-    // }
 
 }
