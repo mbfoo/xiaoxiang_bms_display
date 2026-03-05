@@ -44,6 +44,9 @@ static uint16_t s_rxLen            = 0;
 static uint8_t  s_fetCmd          = 0x00;   // last requested state
 static bool     s_fetPending      = false;  // needs to be sent to BMS
 
+static bool s_scanActive = false;   // true while a BLE scan is in progress
+
+
 // ─── Internal helpers (forward declarations) ──────────────────────────────────
 static void parseBasicInfo(const uint8_t* buf, uint16_t len);
 static void parseCellVoltages(const uint8_t* buf, uint16_t len);
@@ -88,20 +91,39 @@ static void notifyCallback(BLERemoteCharacteristic*, uint8_t* pData, size_t leng
     s_rxLen = 0;
 }
 
+static void onScanComplete(BLEScanResults results) {
+    Serial.printf("[BMS SCAN] Scan window done  (%d devices seen)\n",
+                  results.getCount());
+    s_scanActive = false;   // bmsTask() will restart if still needed
+}
+
+static void startScan() {
+    if (s_scanActive) return;   // already running
+    Serial.println("[BMS SCAN] Starting 5-second scan window...");
+    BLEDevice::getScan()->clearResults();
+    // Third parameter is_continue=false: fresh results each window
+    BLEDevice::getScan()->start(5, onScanComplete, false);
+    s_scanActive = true;
+}
+
+
 // ─── BLE scan callback ────────────────────────────────────────────────────────
 class BmsScanCallbacks : public BLEAdvertisedDeviceCallbacks {
     void onResult(BLEAdvertisedDevice dev) override {
-        Serial.printf("[BMS SCAN] Found: %s [%s] RSSI: %d\n", dev.getName().c_str(), dev.getAddress().toString().c_str(), dev.getRSSI());
+        Serial.printf("[BMS SCAN] Found: %s\n", dev.getName().c_str());
         if (dev.getName().indexOf(s_deviceName) != -1) {
             Serial.printf("[BMS SCAN] Target matched: %s\n", dev.getName().c_str());
-            BLEDevice::getScan()->stop();
             if (s_targetDevice) delete s_targetDevice;
-            s_targetDevice = new BLEAdvertisedDevice(dev);
-            s_deviceFound  = true;
+            s_targetDevice   = new BLEAdvertisedDevice(dev);
+            s_deviceFound    = true;
             s_pendingConnect = true;
+            // Stop the scan early so we connect faster
+            BLEDevice::getScan()->stop();
+            s_scanActive = false;
         }
     }
 };
+
 static BmsScanCallbacks s_scanCallbacks;
 
 // ─── Connect ──────────────────────────────────────────────────────────────────
@@ -265,11 +287,13 @@ void bmsInit(const char* deviceName, uint32_t pollMs) {
     scan->setInterval(100);
     scan->setWindow(99);
 
-    Serial.printf("[BMS] Init – looking for \"%s\"  poll=%lums\n", s_deviceName, s_pollMs);
-    s_state      = BmsState::SCANNING;
-    s_lastScanMs = millis();
-    BLEDevice::getScan()->start(0, false);   // async / non-blocking scan
+    Serial.printf("[BMS] Init – looking for \"%s\"  poll=%lums\n",
+                  s_deviceName, s_pollMs);
+
+    s_state = BmsState::SCANNING;
+    startScan();   // <-- non-blocking
 }
+
 
 void bmsTask() {
     uint32_t now = millis();
@@ -279,17 +303,16 @@ void bmsTask() {
     // ── SCANNING ──────────────────────────────────────────────────────────────
     case BmsState::SCANNING:
         if (s_deviceFound && s_pendingConnect) {
-            BLEDevice::getScan()->stop();
-            s_pendingConnect    = false;
-            s_state             = BmsState::CONNECTING;
-            s_connectAttemptMs  = now;
+            // Device was flagged by onResult callback; scan already stopped there
+            s_scanActive     = false;
+            s_pendingConnect = false;
+            s_state          = BmsState::CONNECTING;
             Serial.println("[BMS] Device found – initiating connect");
-        } else if (now - s_lastScanMs > 10000) {
-            // Restart scan every 10 s until device is found
-            s_lastScanMs = now;
-            Serial.println("[BMS] Rescanning...");
-            BLEDevice::getScan()->start(0, false);
+        } else if (!s_scanActive) {
+            // Previous 5-second window ended without finding the device – restart
+            startScan();
         }
+        // loop() is never blocked here; startScan() returns immediately
         break;
 
     // ── CONNECTING ────────────────────────────────────────────────────────────
@@ -345,11 +368,13 @@ void bmsTask() {
     // ── DISCONNECTED ─────────────────────────────────────────────────────────
     case BmsState::DISCONNECTED:
         if (s_client) { delete s_client; s_client = nullptr; }
+        s_charTX      = nullptr;
+        s_rxLen       = 0;
         s_deviceFound = false;
+        s_fetPending  = (s_fetCmd != 0x00);
         s_state       = BmsState::SCANNING;
-        s_lastScanMs  = 0;
         Serial.println("[BMS] Reconnecting – scanning...");
-        BLEDevice::getScan()->start(0, false);
+        startScan();   // <-- non-blocking
         break;
     }
 }
