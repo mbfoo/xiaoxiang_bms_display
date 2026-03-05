@@ -1,11 +1,16 @@
 #include <Arduino.h>
 #include "jbd_bms.h"
+#include "config_store.h"
 
 void setup() {
     Serial.begin(115200);
     Serial.println("[MAIN] Booting...");
+    
+    // Config must be loaded before any module that depends on it
+    configInit();
+    configPrint();
 
-    bmsInit("***REMOVED***", 5000);   // device name fragment, poll interval ms
+    bmsInit(configGetBmsDeviceName(), 5000);   // device name fragment, poll interval ms
 }
 
 void loop() {
