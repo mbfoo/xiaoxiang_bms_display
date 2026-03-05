@@ -4,6 +4,7 @@
 #include "wifi_manager.h"
 #include "battery_estimator.h"
 #include "soc_limiter.h"
+#include "web_server.h"
 
 void setup() {
     Serial.begin(115200);
@@ -18,6 +19,7 @@ void setup() {
     bmsInit(configGetBmsDeviceName(), 5000);   // device name fragment, poll interval ms
     batEstInit();         // uses default tau = BAT_EST_TAU_S (30 s)
     socLimiterInit();
+    webServerInit();
 }
 
 void loop() {
@@ -25,6 +27,7 @@ void loop() {
     bmsTask();   // non-blocking – drives all BMS BLE logic
     batEstTask();   // non-blocking, recalculates every BAT_EST_UPDATE_INTERVAL_MS
     socLimiterTask();   // evaluates every SOC_LIMITER_CHECK_INTERVAL_MS
+    webServerTask();   // non-blocking handleClient()
 
     // ── Example: consume BMS data from another module ────────────────────────
     static uint32_t lastPrint = 0;
