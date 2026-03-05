@@ -16,11 +16,11 @@
 
 // ─── Default values ───────────────────────────────────────────────────────────
 static const ConfigData k_defaults = {
-    /* wifiSsid       */ "MyNetwork",
-    /* wifiPassword   */ "MyPassword",
+    /* wifiSsid       */ "***REMOVED***",
+    /* wifiPassword   */ "***REMOVED***",
     /* bmsDeviceName  */ "***REMOVED***",
-    /* mqttServer     */ "192.168.1.100",
-    /* mqttTopic      */ "home/bms"
+    /* mqttServer     */ "***REMOVED***",
+    /* mqttTopic      */ "***REMOVED***"
 };
 
 // ─── On-disk header ───────────────────────────────────────────────────────────

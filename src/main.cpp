@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include "jbd_bms.h"
 #include "config_store.h"
+#include "wifi_manager.h"
+#include "battery_estimator.h"
 
 void setup() {
     Serial.begin(115200);
@@ -10,17 +12,25 @@ void setup() {
     configInit();
     configPrint();
 
+    wifiInit();
+
     bmsInit(configGetBmsDeviceName(), 5000);   // device name fragment, poll interval ms
+    batEstInit();         // uses default tau = BAT_EST_TAU_S (30 s)
 }
 
 void loop() {
+    wifiTask();   // non-blocking WiFi state machine
     bmsTask();   // non-blocking – drives all BMS BLE logic
+    batEstTask();   // non-blocking, recalculates every BAT_EST_UPDATE_INTERVAL_MS
 
     // ── Example: consume BMS data from another module ────────────────────────
     static uint32_t lastPrint = 0;
     if (millis() - lastPrint >= 6000) {
         Serial.printf("[MAIN] BMS State: %d\n", bmsGetState());
+        wifiPrint();
+        batEstPrint();
         lastPrint = millis();
+        
         if (bmsIsDataValid()) {
             Serial.printf("[MAIN] %.2fV  %.2fA  SOC=%d%%  T=%.1fC  Cell1=%dmV\n",
                         bmsGetVoltage(),
@@ -34,28 +44,28 @@ void loop() {
     static uint32_t lastDemo = 0;
 
     // Example: after 15 s connected and data valid, toggle FETs as a demo
-    if (bmsIsDataValid() && millis() - lastDemo >= 15000) {
-        lastDemo = millis();
+    // if (bmsIsDataValid() && millis() - lastDemo >= 15000) {
+    //     lastDemo = millis();
 
-        static uint8_t step = 0;
-        switch (step++ % 4) {
-            case 0:
-                Serial.println("[MAIN] Demo: both FETs ON");
-                bmsSetFets(true, true);
-                break;
-            case 1:
-                Serial.println("[MAIN] Demo: charge FET OFF");
-                bmsSetChargeFet(false);
-                break;
-            case 2:
-                Serial.println("[MAIN] Demo: discharge FET OFF (charge ON)");
-                bmsSetDischargeFet(false);
-                break;
-            case 3:
-                Serial.println("[MAIN] Demo: both FETs OFF");
-                bmsSetFets(false, false);
-                break;
-        }
-    }
+    //     static uint8_t step = 0;
+    //     switch (step++ % 4) {
+    //         case 0:
+    //             Serial.println("[MAIN] Demo: both FETs ON");
+    //             bmsSetFets(true, true);
+    //             break;
+    //         case 1:
+    //             Serial.println("[MAIN] Demo: charge FET OFF");
+    //             bmsSetChargeFet(false);
+    //             break;
+    //         case 2:
+    //             Serial.println("[MAIN] Demo: discharge FET OFF (charge ON)");
+    //             bmsSetDischargeFet(false);
+    //             break;
+    //         case 3:
+    //             Serial.println("[MAIN] Demo: both FETs OFF");
+    //             bmsSetFets(false, false);
+    //             break;
+    //     }
+    // }
 
 }
