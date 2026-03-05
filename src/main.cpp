@@ -5,6 +5,7 @@
 #include "battery_estimator.h"
 #include "soc_limiter.h"
 #include "web_server.h"
+#include "watchdog.h"
 
 void setup() {
     Serial.begin(115200);
@@ -13,6 +14,8 @@ void setup() {
     // Config must be loaded before any module that depends on it
     configInit();
     configPrint();
+
+    watchdogInit();   // start HW watchdog early so hangs during init are caught
 
     wifiInit();
 
@@ -23,6 +26,7 @@ void setup() {
 }
 
 void loop() {
+    watchdogTask();   // feed HW WDT + check BMS timeout — must be first
     wifiTask();   // non-blocking WiFi state machine
     bmsTask();   // non-blocking – drives all BMS BLE logic
     batEstTask();   // non-blocking, recalculates every BAT_EST_UPDATE_INTERVAL_MS
@@ -36,6 +40,7 @@ void loop() {
         wifiPrint();
         batEstPrint();
         socLimiterPrint();
+        watchdogPrint();
         lastPrint = millis();
         
         if (bmsIsDataValid()) {
