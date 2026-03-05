@@ -43,16 +43,14 @@ static const char* socLimiterStateStr() {
 
 static const char* wifiStateStr() {
     switch (wifiGetState()) {
-        case WifiState::IDLE:           return "Idle";
-        case WifiState::STA_CONNECTING: return "Connecting";
-        case WifiState::STA_CONNECTED:  return "Connected";
-        case WifiState::AP_STARTING:    return "AP Starting";
-        case WifiState::AP_ACTIVE:      return "AP Active";
-        case WifiState::AP_SCANNING:    return "Scanning";
-        case WifiState::AP_STA_FOUND:   return "Network Found";
-        default:                        return "Unknown";
+        case WifiState::IDLE:          return "Idle";
+        case WifiState::CONNECTING:    return "Connecting";
+        case WifiState::CONNECTED:     return "Connected";
+        case WifiState::WAITING_RETRY: return "Waiting to retry";
+        default:                       return "Unknown";
     }
 }
+
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // JSON data API  —  GET /api/data
@@ -117,14 +115,14 @@ static void handleApiData() {
     jLim["resumeAt"]         = socLimiterGetResumeAt();
 
     // ── WiFi ──────────────────────────────────────────────────────────────────
-    JsonObject jWifi         = doc.createNestedObject("wifi");
-    jWifi["state"]           = wifiStateStr();
-    jWifi["staConnected"]    = wifiIsStaConnected();
-    jWifi["staIp"]           = wifiGetStaIp();
-    jWifi["ssid"]            = wifiGetSsid();
-    jWifi["rssi"]            = wifiGetRssi();
-    jWifi["apActive"]        = wifiIsApActive();
-    jWifi["apClients"]       = wifiApClientCount();
+    JsonObject jWifi      = doc.createNestedObject("wifi");
+    jWifi["state"]        = wifiStateStr();
+    jWifi["connected"]    = wifiIsConnected();
+    jWifi["ip"]           = wifiGetIp();
+    jWifi["ssid"]         = wifiGetSsid();
+    jWifi["rssi"]         = wifiGetRssi();
+    jWifi["uptime"]       = wifiGetUptime();
+
 
     // ── MCU ───────────────────────────────────────────────────────────────────
     JsonObject jMcu          = doc.createNestedObject("mcu");
@@ -355,13 +353,13 @@ static void handleRoot() {
   </div>
   <div class="card">
     <h2>📶 WiFi</h2>
-    <div class="kv"><span class="k">State</span>      <span class="v" id="wifi-state">--</span></div>
-    <div class="kv"><span class="k">SSID</span>       <span class="v" id="wifi-ssid">--</span></div>
-    <div class="kv"><span class="k">IP</span>         <span class="v" id="wifi-ip">--</span></div>
-    <div class="kv"><span class="k">RSSI</span>       <span class="v" id="wifi-rssi">--</span></div>
-    <div class="kv"><span class="k">AP active</span> <span class="v" id="wifi-ap">--</span></div>
-    <div class="kv"><span class="k">AP clients</span><span class="v" id="wifi-apc">--</span></div>
+    <div class="kv"><span class="k">State</span>  <span class="v" id="wifi-state">--</span></div>
+    <div class="kv"><span class="k">SSID</span>   <span class="v" id="wifi-ssid">--</span></div>
+    <div class="kv"><span class="k">IP</span>     <span class="v" id="wifi-ip">--</span></div>
+    <div class="kv"><span class="k">RSSI</span>   <span class="v" id="wifi-rssi">--</span></div>
+    <div class="kv"><span class="k">Uptime</span> <span class="v" id="wifi-up">--</span></div>
   </div>
+
   <div class="card">
     <h2>🖥 Microcontroller</h2>
     <div class="kv"><span class="k">Uptime</span>     <span class="v" id="uptime">--</span></div>
@@ -469,12 +467,12 @@ async function refresh() {
   $('lim-res').textContent = lim.resumeAt  !== undefined ? lim.resumeAt  + ' %' : '--';
 
   // WiFi
-  $('wifi-state').textContent = wifi.state || '--';
-  $('wifi-ssid').textContent  = wifi.ssid  || '--';
-  $('wifi-ip').textContent    = wifi.staIp || '--';
-  $('wifi-rssi').textContent  = wifi.rssi  !== undefined ? wifi.rssi + ' dBm' : '--';
-  $('wifi-ap').innerHTML      = badge(wifi.apActive, 'Yes', 'No');
-  $('wifi-apc').textContent   = wifi.apClients ?? '--';
+  $('wifi-state').textContent  = wifi.state || '--';
+  $('wifi-ssid').textContent   = wifi.ssid  || '--';
+  $('wifi-ip').textContent     = wifi.ip    || '--';
+  $('wifi-rssi').textContent   = wifi.rssi  !== undefined ? wifi.rssi + ' dBm' : '--';
+  $('wifi-up').textContent     = wifi.uptime !== undefined ? wifi.uptime + ' s' : '--';
+
 
   // MCU
   $('uptime').textContent = mcu.uptime || '--';

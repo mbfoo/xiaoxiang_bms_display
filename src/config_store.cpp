@@ -17,7 +17,7 @@
 // ─── Default values ───────────────────────────────────────────────────────────
 static const ConfigData k_defaults = {
     /* wifiSsid       */ "***REMOVED***",
-    /* wifiPassword   */ "***REMOVED***",
+    /* wifiPassword   */ "***REMOVED******REMOVED***",
     /* bmsDeviceName  */ "***REMOVED***",
     /* mqttServer     */ "***REMOVED***",
     /* mqttTopic      */ "***REMOVED***",
