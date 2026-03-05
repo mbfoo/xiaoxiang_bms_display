@@ -26,4 +26,31 @@ void loop() {
         }
     }
 
+    static uint32_t lastDemo = 0;
+
+    // Example: after 15 s connected and data valid, toggle FETs as a demo
+    if (bmsIsDataValid() && millis() - lastDemo >= 15000) {
+        lastDemo = millis();
+
+        static uint8_t step = 0;
+        switch (step++ % 4) {
+            case 0:
+                Serial.println("[MAIN] Demo: both FETs ON");
+                bmsSetFets(true, true);
+                break;
+            case 1:
+                Serial.println("[MAIN] Demo: charge FET OFF");
+                bmsSetChargeFet(false);
+                break;
+            case 2:
+                Serial.println("[MAIN] Demo: discharge FET OFF (charge ON)");
+                bmsSetDischargeFet(false);
+                break;
+            case 3:
+                Serial.println("[MAIN] Demo: both FETs OFF");
+                bmsSetFets(false, false);
+                break;
+        }
+    }
+
 }

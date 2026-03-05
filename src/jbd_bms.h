@@ -77,3 +77,23 @@ bool     bmsIsCharging();
 bool     bmsIsDischarging();
 bool     bmsChargeFetOn();
 bool     bmsdischargeFetOn();
+
+// ─── API: FET control ─────────────────────────────────────────────────────────
+
+/**
+ * Control charge and discharge MOSFETs independently.
+ * Changes are sent immediately if connected; queued and replayed on next
+ * connection if not.
+ */
+void bmsSetChargeFet(bool enable);
+void bmsSetDischargeFet(bool enable);
+
+/**
+ * Set both FETs in one command.
+ * @param chargeEnable    true = charge FET ON
+ * @param dischargeEnable true = discharge FET ON
+ */
+void bmsSetFets(bool chargeEnable, bool dischargeEnable);
+
+/** Re-applies the last requested FET state (useful after reconnect). */
+void bmsApplyFetState();

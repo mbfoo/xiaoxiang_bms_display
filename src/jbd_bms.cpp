@@ -39,6 +39,11 @@ static bool     s_cellSent         = false;
 static uint8_t  s_rxBuf[256];
 static uint16_t s_rxLen            = 0;
 
+// ─── Desired FET state (persisted across reconnects) ─────────────────────────
+// Bit 0 = charge disabled, bit 1 = discharge disabled  (0x00 = both on)
+static uint8_t  s_fetCmd          = 0x00;   // last requested state
+static bool     s_fetPending      = false;  // needs to be sent to BMS
+
 // ─── Internal helpers (forward declarations) ──────────────────────────────────
 static void parseBasicInfo(const uint8_t* buf, uint16_t len);
 static void parseCellVoltages(const uint8_t* buf, uint16_t len);
@@ -72,7 +77,13 @@ static void notifyCallback(BLERemoteCharacteristic*, uint8_t* pData, size_t leng
 
     if      (cmd == 0x03) parseBasicInfo(s_rxBuf, s_rxLen);
     else if (cmd == 0x04) { parseCellVoltages(s_rxBuf, s_rxLen); printBmsData(); }
-    else    Serial.printf("[BMS RX] Unknown cmd 0x%02X\n", cmd);
+    else if (cmd == 0xE1) {
+        if (s_rxBuf[2] == 0x00)
+            Serial.println("[BMS FET] MOS command acknowledged OK");
+        else
+            Serial.printf("[BMS FET] MOS command error  status=0x%02X\n", s_rxBuf[2]);
+    }
+    else Serial.printf("[BMS RX] Unknown cmd 0x%02X\n", cmd);
 
     s_rxLen = 0;
 }
@@ -124,7 +135,41 @@ static bool doConnect() {
     if (!s_charTX) { Serial.println("[BMS BLE] TX char missing"); s_client->disconnect(); return false; }
 
     Serial.println("[BMS BLE] Ready");
+
+    // Re-apply desired FET state after (re)connect
+    if (s_fetCmd != 0x00) {
+        Serial.printf("[BMS BLE] Replaying FET state 0x%02X after connect\n", s_fetCmd);
+        s_fetPending = true;
+    }
+
     return true;
+}
+
+// Checksum: 0x10000 - sum of all bytes from <cmd> through end of <data>
+static uint16_t calcChecksum(const uint8_t* data, uint8_t len) {
+    uint16_t sum = 0;
+    for (uint8_t i = 0; i < len; i++) sum += data[i];
+    return 0x10000 - sum;
+}
+
+// Builds and sends the MOS control frame:
+//   DD 5A E1 02 00 <xx> <chk_h> <chk_l> 77
+// xx: bit0=charge disabled, bit1=discharge disabled
+// 0x00=both on  0x01=charge off  0x02=discharge off  0x03=both off
+static void sendMosCommand(uint8_t xx) {
+    // Bytes that enter the checksum: cmd(E1), len(02), data(00 xx)
+    uint8_t checksumBytes[] = {0xE1, 0x02, 0x00, xx};
+    uint16_t chk = calcChecksum(checksumBytes, sizeof(checksumBytes));
+
+    uint8_t frame[] = {
+        0xDD, 0x5A, 0xE1, 0x02,
+        0x00, xx,
+        (uint8_t)(chk >> 8), (uint8_t)(chk & 0xFF),
+        0x77
+    };
+
+    Serial.printf("[BMS FET] Sending MOS cmd  xx=0x%02X  chk=0x%04X\n", xx, chk);
+    s_charTX->writeValue(frame, sizeof(frame), true);
 }
 
 // ─── Send command ─────────────────────────────────────────────────────────────
@@ -266,6 +311,12 @@ void bmsTask() {
 
     // ── CONNECTED ─────────────────────────────────────────────────────────────
     case BmsState::CONNECTED:
+        // Send queued FET command if pending
+        if (s_fetPending) {
+            sendMosCommand(s_fetCmd);
+            s_fetPending = false;
+        }
+
         if (!s_client || !s_client->isConnected()) {
             Serial.println("[BMS] Connection lost");
             s_state       = BmsState::DISCONNECTED;
@@ -327,4 +378,35 @@ float bmsGetTemperature(uint8_t idx) {
 uint16_t bmsGetCellVoltage(uint8_t idx) {
     if (!s_data.cells.valid || idx >= s_data.cells.cellCount) return 0;
     return s_data.cells.cellVoltage_mV[idx];
+}
+
+// ─── FET control API ──────────────────────────────────────────────────────────
+
+void bmsSetFets(bool chargeEnable, bool dischargeEnable) {
+    uint8_t xx = 0x00;
+    if (!chargeEnable)    xx |= 0x01;   // bit0 = charge disabled
+    if (!dischargeEnable) xx |= 0x02;   // bit1 = discharge disabled
+
+    Serial.printf("[BMS FET] Requested: charge=%s  discharge=%s  (xx=0x%02X)\n",
+                  chargeEnable ? "ON" : "OFF",
+                  dischargeEnable ? "ON" : "OFF", xx);
+
+    s_fetCmd     = xx;
+    s_fetPending = true;   // bmsTask() will send it on next CONNECTED iteration
+}
+
+void bmsSetChargeFet(bool enable) {
+    // Preserve current discharge state, only change charge bit
+    bool dischargeOn = !(s_fetCmd & 0x02);
+    bmsSetFets(enable, dischargeOn);
+}
+
+void bmsSetDischargeFet(bool enable) {
+    // Preserve current charge state, only change discharge bit
+    bool chargeOn = !(s_fetCmd & 0x01);
+    bmsSetFets(chargeOn, enable);
+}
+
+void bmsApplyFetState() {
+    s_fetPending = true;
 }
