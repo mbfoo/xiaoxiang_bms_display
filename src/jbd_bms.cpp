@@ -20,7 +20,7 @@ static BLEClient*            s_client       = nullptr;
 static BLERemoteCharacteristic* s_charTX    = nullptr;
 static BLEAdvertisedDevice*  s_targetDevice = nullptr;
 
-static char     s_deviceName[64]   = "JBD-SP";
+static char     s_deviceName[64]   = "***REMOVED***";
 static uint32_t s_pollMs           = 5000;
 
 // Scan / reconnect timing
@@ -80,7 +80,7 @@ static void notifyCallback(BLERemoteCharacteristic*, uint8_t* pData, size_t leng
 // ─── BLE scan callback ────────────────────────────────────────────────────────
 class BmsScanCallbacks : public BLEAdvertisedDeviceCallbacks {
     void onResult(BLEAdvertisedDevice dev) override {
-        Serial.printf("[BMS SCAN] Found: %s\n", dev.getName().c_str());
+        Serial.printf("[BMS SCAN] Found: %s [%s] RSSI: %d\n", dev.getName().c_str(), dev.getAddress().toString().c_str(), dev.getRSSI());
         if (dev.getName().indexOf(s_deviceName) != -1) {
             Serial.printf("[BMS SCAN] Target matched: %s\n", dev.getName().c_str());
             BLEDevice::getScan()->stop();

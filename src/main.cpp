@@ -5,7 +5,7 @@ void setup() {
     Serial.begin(115200);
     Serial.println("[MAIN] Booting...");
 
-    bmsInit("JBD-SP", 5000);   // device name fragment, poll interval ms
+    bmsInit("***REMOVED***", 5000);   // device name fragment, poll interval ms
 }
 
 void loop() {
@@ -13,13 +13,17 @@ void loop() {
 
     // ── Example: consume BMS data from another module ────────────────────────
     static uint32_t lastPrint = 0;
-    if (millis() - lastPrint >= 6000 && bmsIsDataValid()) {
+    if (millis() - lastPrint >= 6000) {
+        Serial.printf("[MAIN] BMS State: %d\n", bmsGetState());
         lastPrint = millis();
-        Serial.printf("[MAIN] %.2fV  %.2fA  SOC=%d%%  T=%.1fC  Cell1=%dmV\n",
-                      bmsGetVoltage(),
-                      bmsGetCurrent(),
-                      bmsGetSOC(),
-                      bmsGetTemperature(0),
-                      bmsGetCellVoltage(0));
+        if (bmsIsDataValid()) {
+            Serial.printf("[MAIN] %.2fV  %.2fA  SOC=%d%%  T=%.1fC  Cell1=%dmV\n",
+                        bmsGetVoltage(),
+                        bmsGetCurrent(),
+                        bmsGetSOC(),
+                        bmsGetTemperature(0),
+                        bmsGetCellVoltage(0));
+        }
     }
+
 }
