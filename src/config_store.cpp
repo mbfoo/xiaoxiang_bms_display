@@ -1,4 +1,5 @@
 #include "config_store.h"
+#include "config.h"
 #include <EEPROM.h>
 
 // ─── EEPROM layout ────────────────────────────────────────────────────────────
@@ -16,13 +17,13 @@
 
 // ─── Default values ───────────────────────────────────────────────────────────
 static const ConfigData k_defaults = {
-    /* wifiSsid       */ "***REMOVED***",
-    /* wifiPassword   */ "***REMOVED******REMOVED***",
-    /* bmsDeviceName  */ "***REMOVED***",
-    /* mqttServer     */ "***REMOVED***",
-    /* mqttTopic      */ "***REMOVED***",
-    /* maxChargeSoc    */ 80,
-    /* socLimitEnabled */ false
+    /* wifiSsid       */ CONFIG_WIFI_SSID
+    /* wifiPassword   */ CONFIG_WIFI_PASSWORD,
+    /* bmsDeviceName  */ CONFIG_BMS_BLE_NAME,
+    /* mqttServer     */ CONFIG_MQTT_SERVER,
+    /* mqttTopic      */ CONFIG_MQTT_TOPIC,
+    /* maxChargeSoc    */ CONFIG_MAX_CHARGE_SOC,
+    /* socLimitEnabled */ CONFIG_SOC_LIMIT_ENABLED
 };
 
 // ─── On-disk header ───────────────────────────────────────────────────────────
