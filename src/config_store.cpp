@@ -20,7 +20,9 @@ static const ConfigData k_defaults = {
     /* wifiPassword   */ "***REMOVED***",
     /* bmsDeviceName  */ "***REMOVED***",
     /* mqttServer     */ "***REMOVED***",
-    /* mqttTopic      */ "***REMOVED***"
+    /* mqttTopic      */ "***REMOVED***",
+    /* maxChargeSoc    */ 80,
+    /* socLimitEnabled */ false
 };
 
 // ─── On-disk header ───────────────────────────────────────────────────────────
@@ -163,6 +165,8 @@ const char* configGetWifiPassword()   { return s_config.wifiPassword; }
 const char* configGetBmsDeviceName()  { return s_config.bmsDeviceName; }
 const char* configGetMqttServer()     { return s_config.mqttServer; }
 const char* configGetMqttTopic()      { return s_config.mqttTopic; }
+uint8_t configGetMaxChargeSoc()          { return s_config.maxChargeSoc; }
+bool    configGetSocLimitEnabled()       { return s_config.socLimitEnabled; }
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Public: setters  (caller must call configSave() to persist)
@@ -173,6 +177,13 @@ void configSetWifiPassword  (const char* v) { safeCopy(s_config.wifiPassword,   
 void configSetBmsDeviceName (const char* v) { safeCopy(s_config.bmsDeviceName,  v, CFG_BMS_NAME_LEN);    }
 void configSetMqttServer    (const char* v) { safeCopy(s_config.mqttServer,     v, CFG_MQTT_SERVER_LEN); }
 void configSetMqttTopic     (const char* v) { safeCopy(s_config.mqttTopic,      v, CFG_MQTT_TOPIC_LEN);  }
+void configSetMaxChargeSoc(uint8_t v) {
+    s_config.maxChargeSoc = (v < 1) ? 1 : (v > 100) ? 100 : v;
+}
+void configSetSocLimitEnabled(bool v)    { s_config.socLimitEnabled = v; }
+
+
+
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Public: debug
@@ -180,11 +191,14 @@ void configSetMqttTopic     (const char* v) { safeCopy(s_config.mqttTopic,      
 
 void configPrint() {
     Serial.println("\n========== CONFIG ==========");
-    Serial.printf("  valid          : %s\n",  s_valid ? "YES" : "NO (defaults)");
-    Serial.printf("  wifi ssid      : %s\n",  s_config.wifiSsid);
-    Serial.printf("  wifi password  : %s\n",  "********");   // never log passwords
-    Serial.printf("  bms device     : %s\n",  s_config.bmsDeviceName);
-    Serial.printf("  mqtt server    : %s\n",  s_config.mqttServer);
-    Serial.printf("  mqtt topic     : %s\n",  s_config.mqttTopic);
+    Serial.printf("  valid             : %s\n",  s_valid ? "YES" : "NO (defaults)");
+    Serial.printf("  wifi ssid         : %s\n",  s_config.wifiSsid);
+    Serial.printf("  wifi password     : %s\n",  "********");
+    Serial.printf("  bms device        : %s\n",  s_config.bmsDeviceName);
+    Serial.printf("  mqtt server       : %s\n",  s_config.mqttServer);
+    Serial.printf("  mqtt topic        : %s\n",  s_config.mqttTopic);
+    Serial.printf("  max charge SOC    : %d %%\n", s_config.maxChargeSoc);
+    Serial.printf("  SOC limit active  : %s\n",  s_config.socLimitEnabled ? "YES" : "NO");
     Serial.println("============================\n");
 }
+
