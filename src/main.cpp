@@ -1,299 +1,293 @@
-/*
- * Xiaoxiang BMS to MQTT via WiFi with HTTP Interface
- * by Bas Vermulst - https://github.com/BeaverUI/ESP32-BluetoothBMS2MQTT
- * Enhanced with HTTP interface, periodic BLE polling, and watchdog timer
- * 
- * Based on original work from https://github.com/kolins-cz/Smart-BMS-Bluetooth-ESP32/blob/master/README.md
- * 
- 
-   === configuring ===
-   Using the #define parameters in the CONFIGURATION section, do the following:
-   1) configure WiFi via WIFI_SSID and WIFI_PASSWORD
-   2) configure MQTT broker via MQTTSERVER
-   3) set unique node name via NODE_NAME
-   4) ensure the BMS settings are OK. You can verify the name and address using the "BLE Scanner" app on an Android phone.
-   
-
-   === compiling ===
-   1) Add ESP-WROVER to the board manager:
-   - File --> Preferences, add to board manager URLs: https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
-   - Then, Tools --> Board --> Board manager... --> install ESP32 package v2.0.3 or later.
-   
-
-   2) Install required libraries:
-   - MQTT (by Joel Gaehwiler)
-   Install via "Manage Libraries..." under Tools.
-
-   3) Configure board:
-   Select Tools --> Board --> "ESP32 Arduino" --> "ESP WRover module"
-
-   4) Connect board via USB.
-   
-   5) Configure programming options:
-   Select appropriate programming port under Tools --> Port
-   Select correct partitioning: 1.9MB app (with OTA) or 2MB app with 2 MB SPIFFS - otherwise it won't fit
-
-   6) Program and go!
- 
- */
- 
 #include <Arduino.h>
-#include "config.h"
+#include <BLEDevice.h>
+#include <BLEClient.h>
+#include <BLEScan.h>
+#include <BLEAdvertisedDevice.h>
 
-// ==== MAIN CODE ====
-#include "datatypes.h" // for brevity the BMS stuff is in this file
-#include "BLE.h"
-#include "BMS_process_data.h"
-#include "EasyFunctions.h"
-#include "MqttFunctions.h"
-#include "HttpServer.h"
-#include "Watchdog.h"
+// ─── BLE UUIDs (Xiaoxiang / JBD BMS) ───────────────────────────────────────
+#define JBD_SERVICE_UUID  "0000ff00-0000-1000-8000-00805f9b34fb"
+#define JBD_CHAR_RX_UUID  "0000ff01-0000-1000-8000-00805f9b34fb"  // BMS→ESP32 notify
+#define JBD_CHAR_TX_UUID  "0000ff02-0000-1000-8000-00805f9b34fb"  // ESP32→BMS write
 
-#include <WiFi.h> // for WiFi
-#include <BLEDevice.h> // for BLE
-#include <MQTT.h> // for MQTT
-#include <WiFiClient.h> // for MQTT
-#include <WebServer.h> // for HTTP server
+// ─── CONFIGURE: set your BMS advertised name (partial match works) ──────────
+#define BMS_DEVICE_NAME   "***REMOVED***"       // e.g. "JBD-SP04S034", "xiaoxiang"
 
-#include <driver/adc.h> // to read ESP battery voltage
-#include <rom/rtc.h> // to get reset reason
+// ─── Poll interval ──────────────────────────────────────────────────────────
+#define POLL_INTERVAL_MS  5000
 
-// Create global WebServer instance
-WebServer server(80);
+// ─── JBD request frames ─────────────────────────────────────────────────────
+static const uint8_t CMD_BASIC_INFO[] = {0xDD, 0xA5, 0x03, 0x00, 0xFF, 0xFD, 0x77};
+static const uint8_t CMD_CELL_VOLT[]  = {0xDD, 0xA5, 0x04, 0x00, 0xFF, 0xFC, 0x77};
 
-WiFiClient wificlient_mqtt;
-MQTTClient mqttclient;
+// ─── Data structs ────────────────────────────────────────────────────────────
+struct BasicInfo {
+    float    totalVoltage_V;
+    float    current_A;           // negative = discharging
+    float    remainCapacity_Ah;
+    float    nominalCapacity_Ah;
+    uint16_t cycleCount;
+    uint8_t  stateOfCharge_pct;
+    uint8_t  numCells;
+    uint8_t  numNTC;
+    float    temperature_C[8];
+    uint16_t protectionStatus;    // bitmask – see JBD protocol doc
+    uint8_t  fetStatus;           // bit0=chargeFET, bit1=dischargeFET
+    bool     valid = false;
+};
 
-// Other stuff
-float battery_voltage=0; // internal battery voltage
+struct CellData {
+    uint8_t  cellCount = 0;
+    uint16_t cellVoltage_mV[32];
+    bool     valid = false;
+};
 
-void getEspBatteryVoltage(void);
-void handleMQTTreceive(String &topic, String &payload);
-void handleMQTT(void);
-String GetResetReason(int core);
+struct BMSData {
+    BasicInfo basic;
+    CellData  cells;
+} bmsData;
 
-void setup(){
-  Serial.begin(115200);
-  delay(500);
-  Serial.println("\n\n=== BMS Interface Starting ===\n");
-  
-  // Initialize watchdog (30 second timeout)
-  watchdogInit(30000);
-  Serial.println("Watchdog initialized");
-  
-  // Start networking
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.print("Connecting to WiFi");
-  int wifi_attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && wifi_attempts < 20) {
-    Serial.print(".");
-    delay(500);
-    watchdogFeed();
-    wifi_attempts++;
-  }
-  
-  if(WiFi.status() == WL_CONNECTED) {
-    Serial.println(" Connected!");
-    Serial.println("IP address: " + IPAddressString(WiFi.localIP()));
-  } else {
-    Serial.println(" Failed to connect!");
-  }
-  
-  getEspBatteryVoltage();
+// ─── BLE state ───────────────────────────────────────────────────────────────
+static BLEClient*               bleClient    = nullptr;
+static BLERemoteCharacteristic* charTX       = nullptr;
+static BLEAdvertisedDevice*     targetDevice = nullptr;
+static bool deviceFound = false;
+static bool connected   = false;
 
-  // Start MQTT
-  mqttclient.begin(MQTTSERVER, wificlient_mqtt);
-  mqttclient.onMessage(handleMQTTreceive);
-  MQTTconnect();
-  
-  // Start HTTP Server
-  httpServerInit();
-  
-  // Do initial BLE gathering
-  Serial.println("Performing initial BLE data gathering...");
-  bleGatherPackets();
-  
-  Serial.println("Setup complete!");
-  watchdogFeed();
+// ─── Reassembly buffer (responses may arrive in multiple packets) ─────────────
+static uint8_t  rxBuf[256];
+static uint16_t rxLen = 0;
+
+// ─── Forward declarations ────────────────────────────────────────────────────
+void parseBasicInfo(const uint8_t* buf, uint16_t len);
+void parseCellVoltages(const uint8_t* buf, uint16_t len);
+void printBMSData();
+bool connectToBMS();
+
+// ─── BLE notification callback ───────────────────────────────────────────────
+void notifyCallback(BLERemoteCharacteristic*, uint8_t* pData, size_t length, bool) {
+    Serial.printf("[RX] %d bytes received\n", length);
+
+    if (rxLen + length >= sizeof(rxBuf)) {
+        Serial.println("[RX] Buffer overflow – resetting");
+        rxLen = 0;
+    }
+    memcpy(rxBuf + rxLen, pData, length);
+    rxLen += length;
+
+    // Wait for complete frame: must end with 0x77
+    if (rxBuf[rxLen - 1] != 0x77) {
+        Serial.println("[RX] Frame incomplete, waiting for more data...");
+        return;
+    }
+    if (rxBuf[0] != 0xDD) {
+        Serial.println("[RX] Bad frame header – discarding");
+        rxLen = 0;
+        return;
+    }
+
+    uint8_t cmd = rxBuf[1];
+    Serial.printf("[RX] Complete frame: cmd=0x%02X  len=%d\n", cmd, rxLen);
+
+    if      (cmd == 0x03) parseBasicInfo(rxBuf, rxLen);
+    else if (cmd == 0x04) { parseCellVoltages(rxBuf, rxLen); printBMSData(); }
+    else    Serial.printf("[RX] Unknown command 0x%02X – ignoring\n", cmd);
+
+    rxLen = 0;
 }
 
+// ─── BLE scan callback ───────────────────────────────────────────────────────
+class ScanCallbacks : public BLEAdvertisedDeviceCallbacks {
+    void onResult(BLEAdvertisedDevice dev) override {
+        Serial.printf("[SCAN] Found: %s\n", dev.toString().c_str());
+        if (dev.getName().indexOf(BMS_DEVICE_NAME) != -1) {
+            Serial.printf("[SCAN] >> Target BMS found: %s\n", dev.getName().c_str());
+            BLEDevice::getScan()->stop();
+            targetDevice = new BLEAdvertisedDevice(dev);
+            deviceFound  = true;
+        }
+    }
+};
 
-// === Main stuff ====
-void loop(){
-  watchdogFeed();
-  
-  // Handle HTTP requests
-  server.handleClient();
-  
-  // Periodic BLE polling every 2 seconds
-  static unsigned long last_ble_poll = 0;
-  if(millis() - last_ble_poll >= 2000) {
-    last_ble_poll = millis();
-    Serial.println("Polling BMS data...");
-    // bleGatherPackets();
-    handleBLE();
-  }
-  
-  // Periodic MQTT updates and WiFi check every 10 seconds
-  static unsigned long last_mqtt_update = 0;
-  if(millis() - last_mqtt_update >= 10000) {
-    last_mqtt_update = millis();
-    
-    // Check WiFi connection
-    if(WiFi.status() != WL_CONNECTED){
-      Serial.println("WiFi disconnected. Reconnecting...");
-      WiFi.reconnect();
+// ─── Connect & subscribe ─────────────────────────────────────────────────────
+bool connectToBMS() {
+    Serial.println("[BLE] Creating client and connecting...");
+    bleClient = BLEDevice::createClient();
+
+    if (!bleClient->connect(targetDevice)) {
+        Serial.println("[BLE] Connection FAILED");
+        return false;
+    }
+    Serial.printf("[BLE] Connected to %s\n", targetDevice->getName().c_str());
+
+    BLERemoteService* svc = bleClient->getService(JBD_SERVICE_UUID);
+    if (!svc) {
+        Serial.println("[BLE] JBD service not found!");
+        bleClient->disconnect();
+        return false;
+    }
+    Serial.println("[BLE] JBD service found (0xFF00)");
+
+    // RX characteristic – subscribe for notifications (BMS → ESP32)
+    BLERemoteCharacteristic* charRX = svc->getCharacteristic(JBD_CHAR_RX_UUID);
+    if (!charRX) { Serial.println("[BLE] RX char not found!"); bleClient->disconnect(); return false; }
+    if (charRX->canNotify()) {
+        charRX->registerForNotify(notifyCallback);
+        Serial.println("[BLE] Subscribed to RX notifications (0xFF01)");
     } else {
-      // Update battery voltage
-      getEspBatteryVoltage();
-      
-      // MQTT connection and publish
-      if(!mqttclient.connected()){
-        MQTTconnect();
-      }
-      handleMQTT();
+        Serial.println("[BLE] WARNING: RX char cannot notify");
     }
-  }
-  
-  // Keep MQTT connection alive
-  mqttclient.loop();
-  
-  delay(10);  // Small delay to prevent watchdog timeout
+
+    // TX characteristic – for writing commands (ESP32 → BMS)
+    charTX = svc->getCharacteristic(JBD_CHAR_TX_UUID);
+    if (!charTX) { Serial.println("[BLE] TX char not found!"); bleClient->disconnect(); return false; }
+    Serial.println("[BLE] TX characteristic ready (0xFF02)");
+
+    connected = true;
+    return true;
 }
 
+// ─── Parse Basic Info (cmd 0x03) ─────────────────────────────────────────────
+// Frame layout after header DD 03 <status> <len>:
+//  [0-1]  total voltage   (×10mV)
+//  [2-3]  current         (×10mA, signed)
+//  [4-5]  remain cap      (×10mAh)
+//  [6-7]  nominal cap     (×10mAh)
+//  [8-9]  cycle count
+//  [16-17] protection status
+//  [19]   SOC %
+//  [20]   FET status
+//  [21]   num cells
+//  [22]   num NTC
+//  [23…]  NTC temps       (×0.1 K, subtract 273.1 for °C)
+void parseBasicInfo(const uint8_t* buf, uint16_t) {
+    if (buf[2] != 0x00) { Serial.printf("[PARSE] Error status 0x%02X\n", buf[2]); return; }
+    const uint8_t* d = buf + 4;  // skip DD cmd status len
+    uint8_t dataLen  = buf[3];
+    if (dataLen < 23) { Serial.println("[PARSE] Basic info too short"); return; }
 
+    BasicInfo& b         = bmsData.basic;
+    b.totalVoltage_V     = ((d[0] << 8) | d[1]) * 0.01f;
+    b.current_A          = (int16_t)((d[2] << 8) | d[3]) * 0.01f;
+    b.remainCapacity_Ah  = ((d[4] << 8) | d[5]) * 0.01f;
+    b.nominalCapacity_Ah = ((d[6] << 8) | d[7]) * 0.01f;
+    b.cycleCount         = (d[8] << 8)  | d[9];
+    b.protectionStatus   = (d[16] << 8) | d[17];
+    b.stateOfCharge_pct  = d[19];
+    b.fetStatus          = d[20];
+    b.numCells           = d[21];
+    b.numNTC             = d[22];
 
-// read voltage of onboard battery
-void getEspBatteryVoltage(void){
-  adc1_config_width(ADC_WIDTH_BIT_12);
-  adc1_config_channel_atten(ADC1_CHANNEL_7,ADC_ATTEN_DB_11);
-
-  battery_voltage = ((float) 2*adc1_get_raw(ADC1_CHANNEL_7)*(3.3*1.06/4095));
-}
-
-
-// ===== Handles for MQTT =====
-// handle connection and send messages at intervals
-void handleMQTT(void){
-  // Send MQTT message
-  Serial.println("Publishing MQTT updates");
-
-  mqttclient.publish(GetTopic("ip"), IPAddressString(WiFi.localIP()));
-  mqttclient.publish(GetTopic("free-heap"), String(ESP.getFreeHeap()));
-  mqttclient.publish(GetTopic("maxalloc-heap"), String(xPortGetMinimumEverFreeHeapSize()));
-  mqttclient.publish(GetTopic("ssid"), WiFi.SSID());
-  mqttclient.publish(GetTopic("rssi"), String(WiFi.RSSI()));
-  
-  mqttclient.publish(GetTopic("reset-reason"), String(GetResetReason(0)) + String(" | ") + String(GetResetReason(1)));
-  
-  mqttclient.publish(GetTopic("runtime"), String(millis()/1000));
-  mqttclient.publish(GetTopic("battery-voltage"), String(battery_voltage,2));
-
-  mqttclient.publish(GetTopic("bms-status"), String(bms_status));
-  mqttclient.publish(GetTopic("bms-status-age"), String( (millis()-bms_last_update_time)/1000 ));
-
-  if(bms_status){
-    mqttclient.publish(GetTopic("number-of-cells"), String(packCellInfo.NumOfCells));
-    mqttclient.publish(GetTopic("current"), String((float)packBasicInfo.Amps / 1000,2));
-    mqttclient.publish(GetTopic("voltage"), String((float)packBasicInfo.Volts / 1000,2));
-    if(packCellInfo.NumOfCells != 0){
-      mqttclient.publish(GetTopic("cell-voltage"), String((float)packBasicInfo.Volts /(1000*packCellInfo.NumOfCells), 2));
+    for (uint8_t i = 0; i < b.numNTC && i < 8; i++) {
+        uint16_t raw       = (d[23 + i * 2] << 8) | d[24 + i * 2];
+        b.temperature_C[i] = (raw - 2731) * 0.1f;
     }
-    mqttclient.publish(GetTopic("cell-diff"), String((float)packCellInfo.CellDiff, 0));
-    mqttclient.publish(GetTopic("soc"), String((float)packBasicInfo.CapacityRemainPercent,1));
-
-    mqttclient.publish(GetTopic("temperature-1"), String((float)packBasicInfo.Temp1 / 10,1));
-    mqttclient.publish(GetTopic("temperature-2"), String((float)packBasicInfo.Temp2 / 10,1));
-  }
-
-  MqttPublishDebug();
-  
-  mqttclient.loop();
+    b.valid = true;
+    Serial.printf("[PARSE] Basic OK: %.2fV  %.2fA  SOC=%d%%  Cells=%d\n",
+                  b.totalVoltage_V, b.current_A, b.stateOfCharge_pct, b.numCells);
 }
 
+// ─── Parse Cell Voltages (cmd 0x04) ──────────────────────────────────────────
+void parseCellVoltages(const uint8_t* buf, uint16_t) {
+    if (buf[2] != 0x00) { Serial.printf("[PARSE] Cell error status 0x%02X\n", buf[2]); return; }
+    uint8_t dataLen      = buf[3];
+    const uint8_t* d     = buf + 4;
+    CellData& c          = bmsData.cells;
+    c.cellCount          = dataLen / 2;
+    for (uint8_t i = 0; i < c.cellCount && i < 32; i++)
+        c.cellVoltage_mV[i] = (d[i * 2] << 8) | d[i * 2 + 1];
+    c.valid = true;
+    Serial.printf("[PARSE] Cell voltages OK: %d cells\n", c.cellCount);
+}
 
-// HTTP API endpoint for JSON data
-void handleHttpApiData() {
-  String json = "{";
-  
-  // System status
-  json += "\"bms_status\":" + String(bms_status ? "true" : "false") + ",";
-  json += "\"battery_voltage\":" + String(battery_voltage, 2) + ",";
-  json += "\"free_heap\":" + String(ESP.getFreeHeap()) + ",";
-  json += "\"max_heap\":" + String(xPortGetMinimumEverFreeHeapSize()) + ",";
-  
-  // Network info
-  json += "\"ip_address\":\"" + IPAddressString(WiFi.localIP()) + "\",";
-  json += "\"ssid\":\"" + WiFi.SSID() + "\",";
-  json += "\"rssi\":" + String(WiFi.RSSI()) + ",";
-  
-  // Timing
-  json += "\"runtime\":" + String(millis()/1000) + ",";
-  json += "\"last_update\":" + String(bms_last_update_time/1000) + ",";
-  
-  if(bms_status) {
-    // Pack info
-    json += "\"voltage\":" + String(packBasicInfo.Volts) + ",";
-    json += "\"current\":" + String(packBasicInfo.Amps) + ",";
-    json += "\"power\":" + String(packBasicInfo.Watts) + ",";
-    json += "\"num_cells\":" + String(packCellInfo.NumOfCells) + ",";
-    json += "\"soc\":" + String(packBasicInfo.CapacityRemainPercent) + ",";
-    json += "\"temp1\":" + String(packBasicInfo.Temp1) + ",";
-    json += "\"temp2\":" + String(packBasicInfo.Temp2) + ",";
-    
-    // Cell info
-    json += "\"cell_min\":" + String(packCellInfo.CellMin) + ",";
-    json += "\"cell_max\":" + String(packCellInfo.CellMax) + ",";
-    json += "\"cell_diff\":" + String(packCellInfo.CellDiff) + ",";
-    json += "\"cell_avg\":" + String(packCellInfo.CellAvg) + ",";
-    json += "\"cell_voltages\":[";
-    for(int i = 0; i < packCellInfo.NumOfCells; i++) {
-      json += String(packCellInfo.CellVolt[i]);
-      if(i < packCellInfo.NumOfCells - 1) json += ",";
+// ─── Pretty-print everything ─────────────────────────────────────────────────
+void printBMSData() {
+    Serial.println("\n========== BMS DATA ==========");
+    if (bmsData.basic.valid) {
+        BasicInfo& b = bmsData.basic;
+        Serial.printf("  Pack voltage  : %.2f V\n",   b.totalVoltage_V);
+        Serial.printf("  Current       : %.2f A  (%s)\n", b.current_A,
+                      b.current_A < 0 ? "discharging" : (b.current_A > 0 ? "charging" : "idle"));
+        Serial.printf("  Remain cap    : %.2f Ah\n",  b.remainCapacity_Ah);
+        Serial.printf("  Nominal cap   : %.2f Ah\n",  b.nominalCapacity_Ah);
+        Serial.printf("  Cycles        : %d\n",       b.cycleCount);
+        Serial.printf("  SOC           : %d %%\n",    b.stateOfCharge_pct);
+        Serial.printf("  Charge FET    : %s\n",       (b.fetStatus & 0x01) ? "ON" : "OFF");
+        Serial.printf("  Discharge FET : %s\n",       (b.fetStatus & 0x02) ? "ON" : "OFF");
+        Serial.printf("  Protection    : 0x%04X\n",   b.protectionStatus);
+        for (uint8_t i = 0; i < b.numNTC && i < 8; i++)
+            Serial.printf("  Temp[%d]       : %.1f °C\n", i, b.temperature_C[i]);
     }
-    json += "],";
-    
-    // Balance info
-    json += "\"balance_code_low\":" + String(packBasicInfo.BalanceCodeLow) + ",";
-    json += "\"balance_code_high\":" + String(packBasicInfo.BalanceCodeHigh) + ",";
-    json += "\"mosfet_status\":" + String(packBasicInfo.MosfetStatus);
-  } else {
-    json += "\"voltage\":0,\"current\":0,\"power\":0,\"num_cells\":0,\"soc\":0,\"temp1\":0,\"temp2\":0,\"cell_min\":0,\"cell_max\":0,\"cell_diff\":0,\"cell_avg\":0,\"cell_voltages\":[],\"balance_code_low\":0,\"balance_code_high\":0,\"mosfet_status\":0";
-  }
-  
-  json += "}";
-  
-  server.send(200, "application/json", json);
+    if (bmsData.cells.valid) {
+        for (uint8_t i = 0; i < bmsData.cells.cellCount; i++)
+            Serial.printf("  Cell[%02d]      : %d mV\n", i + 1, bmsData.cells.cellVoltage_mV[i]);
+    }
+    Serial.println("==============================\n");
 }
 
-
-// handler for incoming messages
-void handleMQTTreceive(String &topic, String &payload) {
+// ─── Send command ────────────────────────────────────────────────────────────
+void sendCommand(const uint8_t* cmd, size_t len) {
+    if (!connected || !charTX) { Serial.println("[CMD] Not connected"); return; }
+    charTX->writeValue(const_cast<uint8_t*>(cmd), len, true);
+    Serial.printf("[CMD] Sent 0x%02X\n", cmd[2]);
 }
 
+// ─── Setup ───────────────────────────────────────────────────────────────────
+void setup() {
+    Serial.begin(115200);
+    Serial.println("\n[INIT] JBD BMS BLE Monitor");
+    Serial.printf("[INIT] Looking for BMS name containing: \"%s\"\n", BMS_DEVICE_NAME);
 
-// ===== Helper functions =====
-String GetResetReason(int core)
-{
-  RESET_REASON reason=rtc_get_reset_reason(core);
-  switch (reason)
-  {
-    case 1 : return String("POWERON_RESET");break;          /**<1, Vbat power on reset*/
-    case 3 : return String("SW_RESET");break;               /**<3, Software reset digital core*/
-    case 4 : return String("OWDT_RESET");break;             /**<4, Legacy watch dog reset digital core*/
-    case 5 : return String("DEEPSLEEP_RESET");break;        /**<5, Deep Sleep reset digital core*/
-    case 6 : return String("SDIO_RESET");break;             /**<6, Reset by SLC module, reset digital core*/
-    case 7 : return String("TG0WDT_SYS_RESET");break;       /**<7, Timer Group0 Watch dog reset digital core*/
-    case 8 : return String("TG1WDT_SYS_RESET");break;       /**<8, Timer Group1 Watch dog reset digital core*/
-    case 9 : return String("RTCWDT_SYS_RESET");break;       /**<9, RTC Watch dog Reset digital core*/
-    case 10 : return String("INTRUSION_RESET");break;       /**<10, Instrusion tested to reset CPU*/
-    case 11 : return String("TGWDT_CPU_RESET");break;       /**<11, Time Group reset CPU*/
-    case 12 : return String("SW_CPU_RESET");break;          /**<12, Software reset CPU*/
-    case 13 : return String("RTCWDT_CPU_RESET");break;      /**<13, RTC Watch dog Reset CPU*/
-    case 14 : return String("EXT_CPU_RESET");break;         /**<14, for APP CPU, reseted by PRO CPU*/
-    case 15 : return String("RTCWDT_BROWN_OUT_RESET");break;/**<15, Reset when the vdd voltage is not stable*/
-    case 16 : return String("RTCWDT_RTC_RESET");break;      /**<16, RTC Watch dog reset digital core and rtc module*/
-    default : return String("NO_MEAN");
-  }
+    BLEDevice::init("ESP32-BMS-Reader");
+
+    BLEScan* scan = BLEDevice::getScan();
+    scan->setAdvertisedDeviceCallbacks(new ScanCallbacks());
+    scan->setActiveScan(true);
+    scan->setInterval(100);
+    scan->setWindow(99);
+    Serial.println("[SCAN] Starting initial scan (10s)...");
+    scan->start(10, false);
+}
+
+// ─── Loop ────────────────────────────────────────────────────────────────────
+void loop() {
+    static unsigned long lastPoll = 0;
+
+    // ── Device not found yet → keep scanning ─────────────────────────────────
+    if (!deviceFound) {
+        Serial.println("[SCAN] Device not found – rescanning for 5s...");
+        BLEDevice::getScan()->start(5, false);
+        delay(5000);
+        return;
+    }
+
+    // ── Not connected → attempt connection ───────────────────────────────────
+    if (!connected) {
+        Serial.println("[BLE] Not connected – attempting...");
+        if (!connectToBMS()) {
+            Serial.println("[BLE] Failed – retrying in 5s");
+            delay(5000);
+        }
+        return;
+    }
+
+    // ── Lost connection ───────────────────────────────────────────────────────
+    if (!bleClient->isConnected()) {
+        Serial.println("[BLE] Connection lost!");
+        connected = false;
+        charTX    = nullptr;
+        rxLen     = 0;
+        return;
+    }
+
+    // ── Periodic poll ─────────────────────────────────────────────────────────
+    unsigned long now = millis();
+    if (now - lastPoll >= POLL_INTERVAL_MS) {
+        lastPoll = now;
+        Serial.println("[POLL] Requesting basic info + cell voltages...");
+        sendCommand(CMD_BASIC_INFO, sizeof(CMD_BASIC_INFO));
+        delay(300);  // small gap so responses don't collide in the RX buffer
+        sendCommand(CMD_CELL_VOLT,  sizeof(CMD_CELL_VOLT));
+    }
+
+    delay(10);
 }
