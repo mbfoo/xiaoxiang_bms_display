@@ -327,11 +327,19 @@ static const char DASH[] PROGMEM = R"HTMLEOF(<!DOCTYPE html>
   .fet-btn.active-on{background:#1b5e20;color:#a5d6a7}
   .fet-btn.active-off{background:#7f0000;color:#ef9a9a}
   .fet-btn.inactive{background:#0f3460;color:#aaa}
+  .ind{display:inline-block;padding:3px 10px;border-radius:10px;font-size:.82em;font-weight:600;transition:background .4s}
+  .ind-unknown   {background:#333;        color:#aaa}
+  .ind-connected {background:#1b5e20;     color:#a5d6a7}
+  .ind-disconnected{background:#7f0000;   color:#ef9a9a}
 </style>
 </head><body>
 <h1>BMS Monitor</h1>
-<div class="subtitle">Auto-refreshes every 5s &nbsp;|&nbsp;
-  <a class="btn" href="/config">Configuration</a></div>
+<div class="subtitle">
+  Auto-refreshes every 5s &nbsp;|&nbsp;
+  <a class="btn" href="/config">Configuration</a>
+  &nbsp;&nbsp;
+  <span id="bms-indicator" class="ind ind-unknown">⬤ BMS: unknown</span>
+</div>
 
 <div class="grid">
   <div class="card">
@@ -476,6 +484,15 @@ async function refresh() {
   }
 
   var bms  = d.bms        || {};
+  // BMS connection indicator
+  var ind = $('bms-indicator');
+  if (bms.connected) {
+    ind.className   = 'ind ind-connected';
+    ind.textContent = 'BMS: connected';
+  } else {
+    ind.className   = 'ind ind-disconnected';
+    ind.textContent = 'BMS: disconnected';
+  }
   var est  = d.estimator  || {};
   var lim  = d.socLimiter || {};
   var wifi = d.wifi       || {};
