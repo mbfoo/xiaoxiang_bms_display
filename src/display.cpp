@@ -1,234 +1,576 @@
+/**
+ * display.cpp
+ * LVGL 8.x – Waveshare ESP32-C6-LCD-1.47 (ST7789, 172×320)
+ *
+ * Low-level SPI driver taken from Waveshare's own working example code
+ * (Display_ST7789.cpp / LVGL_Driver.cpp) – bypasses Arduino_GFX entirely.
+ * This fixes the persistent mirror/colour issues caused by Arduino_GFX's
+ * rotation handling on this specific panel.
+ */
+
 #include "display.h"
 #include "jbd_bms.h"
 #include "battery_estimator.h"
 #include "wifi_manager.h"
+#include "mqtt_client.h"
 #include "soc_limiter.h"
-#include <Arduino_GFX_Library.h>
+#include "config_store.h"
 
-// ─── Pins — Waveshare ESP32-C6-Touch-LCD-1.47 (confirmed from official wiki) ──
-// ─── Pins — Waveshare ESP32-C6-Touch-LCD-1.47 (confirmed from schematic) ──────
-#define LCD_DC      15
+#include <Arduino.h>
+#include <SPI.h>
+#include <lvgl.h>
+#include <esp_timer.h>
+
+// ─── Pins (from Waveshare working example) ────────────────────────────────────
+#define LCD_MOSI     2
+#define LCD_SCLK     1
+#define LCD_MISO    -1    // GFX_NOT_DEFINED equivalent
 #define LCD_CS      14
-#define LCD_SCK     1
-#define LCD_MOSI    2
+#define LCD_DC      15
 #define LCD_RST     22
 #define LCD_BL      23
+#define LCD_BL_FREQ  1000
+#define LCD_BL_RES     10
 
-#define LCD_WIDTH   172
-#define LCD_HEIGHT  320
+// ─── Panel geometry ───────────────────────────────────────────────────────────
+#define LCD_NATIVE_W   172
+#define LCD_NATIVE_H   320
+#define LCD_WIDTH   320
+#define LCD_HEIGHT  172
+#define LCD_OFFSET_X    34
+#define LCD_OFFSET_Y     0
+#define SPI_FREQ    80000000
 
-#define LCD_BL_CHANNEL  0       // LEDC channel for backlight PWM
-#define LCD_BL_FREQ     1000    // Hz
-#define LCD_BL_RES      8       // bits → 0-255
+// ─── Backlight (LEDC) ─────────────────────────────────────────────────────────
+#define LCD_BL_FREQ   1000
+#define LCD_BL_RES      10    // 10-bit → 0-1023, matching Waveshare example
+static uint16_t s_blLevel = 1000;   // full brightness
 
-// ─── GFX objects — heap-allocated so constructor runs after setup() ───────────
-static Arduino_DataBus* s_bus = nullptr;
-static Arduino_GFX*     s_gfx = nullptr;
+// ─── LVGL buffers ─────────────────────────────────────────────────────────────
+#define LVGL_BUF_LEN  (LCD_WIDTH * LCD_HEIGHT / 20)
+static lv_disp_draw_buf_t s_drawBuf;
+static lv_color_t         s_buf1[LVGL_BUF_LEN];
+static lv_color_t         s_buf2[LVGL_BUF_LEN];
 
 // ─── Timing ───────────────────────────────────────────────────────────────────
-#define DISPLAY_REFRESH_MS 1000
+#define DISPLAY_REFRESH_MS   1000
+#define LVGL_TICK_PERIOD_MS     5
 static uint32_t s_lastRefreshMs = 0;
 static bool     s_forceRefresh  = false;
 
-// ─── Colours (RGB565) ─────────────────────────────────────────────────────────
-#define C_BG        0x1082
-#define C_CARD      0x10C2
-#define C_RED       0xE228
-#define C_GREEN     0x2DC6
-#define C_ORANGE    0xFC60
-#define C_WHITE     0xFFFF
-#define C_GRAY      0x8C51
-#define C_DARKGRAY  0x2124
+// ─── Widget handles ───────────────────────────────────────────────────────────
+static lv_obj_t* s_lblSoc       = nullptr;
+static lv_obj_t* s_lblCurrent   = nullptr;
+static lv_obj_t* s_lblTimeLabel = nullptr;
+static lv_obj_t* s_lblTimeValue = nullptr;
+static lv_obj_t* s_taInfo       = nullptr;
+static lv_obj_t* s_swLimiter    = nullptr;
+static lv_obj_t* s_ddLimiterSoc = nullptr;
+static lv_obj_t* s_swCharge     = nullptr;
+static lv_obj_t* s_swDischarge  = nullptr;
+static lv_obj_t* s_sliderBl     = nullptr;
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-static void drawCard(int16_t x, int16_t y, int16_t w, int16_t h) {
-    s_gfx->fillRoundRect(x, y, w, h, 5, C_CARD);
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Low-level SPI / ST7789 driver (from Waveshare Display_ST7789.cpp)
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void lcd_writeCmd(uint8_t cmd) {
+    SPI.beginTransaction(SPISettings(SPI_FREQ, MSBFIRST, SPI_MODE0));
+    digitalWrite(LCD_CS, LOW);
+    digitalWrite(LCD_DC, LOW);
+    SPI.transfer(cmd);
+    digitalWrite(LCD_CS, HIGH);
+    SPI.endTransaction();
 }
 
-static void drawRow(int16_t x, int16_t y, const char* label,
-                    const char* value, uint16_t valueColor = C_WHITE) {
-    s_gfx->setTextSize(1);
-    s_gfx->setTextColor(C_GRAY, C_CARD);
-    s_gfx->setCursor(x, y);
-    s_gfx->print(label);
-    s_gfx->setTextColor(valueColor, C_CARD);
-    s_gfx->setCursor(x + 88, y);
-    char padded[18];
-    snprintf(padded, sizeof(padded), "%-12s", value);
-    s_gfx->print(padded);
+static void lcd_writeData(uint8_t data) {
+    SPI.beginTransaction(SPISettings(SPI_FREQ, MSBFIRST, SPI_MODE0));
+    digitalWrite(LCD_CS, LOW);
+    digitalWrite(LCD_DC, HIGH);
+    SPI.transfer(data);
+    digitalWrite(LCD_CS, HIGH);
+    SPI.endTransaction();
 }
 
-// ─── Screen draw ──────────────────────────────────────────────────────────────
-static void drawScreen() {
-    s_gfx->fillScreen(C_BG);
+static void lcd_writeDataBuf(uint8_t* buf, uint32_t len) {
+    SPI.beginTransaction(SPISettings(SPI_FREQ, MSBFIRST, SPI_MODE0));
+    digitalWrite(LCD_CS, LOW);
+    digitalWrite(LCD_DC, HIGH);
+    uint8_t dummy[len];
+    SPI.transferBytes(buf, dummy, len);
+    digitalWrite(LCD_CS, HIGH);
+    SPI.endTransaction();
+}
 
-    bool bmsOk  = bmsIsDataValid();
-    bool wifiOk = wifiIsConnected();
+static void lcd_reset() {
+    digitalWrite(LCD_CS,  LOW);  delay(50);
+    digitalWrite(LCD_RST, LOW);  delay(50);
+    digitalWrite(LCD_RST, HIGH); delay(50);
+}
 
-    // Header
-    s_gfx->setTextColor(C_RED);
-    s_gfx->setTextSize(2);
-    s_gfx->setCursor(6, 6);
-    s_gfx->print("BMS Monitor");
-    s_gfx->fillCircle(162, 12, 6, bmsOk ? C_GREEN : C_RED);
-    s_gfx->drawFastHLine(0, 26, LCD_WIDTH, C_RED);
+static void lcd_setCursor(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2) {
+    // Landscape 320×172: column address = X (no offset), row address = Y (offset 34)
+    lcd_writeCmd(0x2A);
+    lcd_writeData(x1 >> 8);
+    lcd_writeData(x1 & 0xFF);
+    lcd_writeData(x2 >> 8);
+    lcd_writeData(x2 & 0xFF);
 
-    // SOC card
-    drawCard(4, 30, LCD_WIDTH - 8, 50);
-    s_gfx->setTextColor(C_GRAY, C_CARD);
-    s_gfx->setTextSize(1);
-    s_gfx->setCursor(10, 35);
-    s_gfx->print("State of Charge");
+    lcd_writeCmd(0x2B);
+    lcd_writeData((y1 + LCD_OFFSET_X) >> 8);
+    lcd_writeData((y1 + LCD_OFFSET_X) & 0xFF);
+    lcd_writeData((y2 + LCD_OFFSET_X) >> 8);
+    lcd_writeData((y2 + LCD_OFFSET_X) & 0xFF);
 
-    char buf[24];
-    if (bmsOk) {
+    lcd_writeCmd(0x2C);
+}
+
+
+
+
+static void lcd_addWindow(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2,
+                           uint16_t* color) {
+    uint32_t bytes = (uint32_t)(x2 - x1 + 1) * (y2 - y1 + 1) * 2;
+    lcd_setCursor(x1, y1, x2, y2);
+    lcd_writeDataBuf((uint8_t*)color, bytes);
+}
+
+static void lcd_init() {
+    pinMode(LCD_CS,  OUTPUT);
+    pinMode(LCD_DC,  OUTPUT);
+    pinMode(LCD_RST, OUTPUT);
+
+    digitalWrite(LCD_CS, HIGH);   // deselect initially
+    digitalWrite(LCD_DC, HIGH);
+    digitalWrite(LCD_RST, HIGH);
+
+    // Backlight first – must be configured before SPI starts
+    ledcAttach(LCD_BL, LCD_BL_FREQ, LCD_BL_RES);
+    ledcWrite(LCD_BL, 1000);           // 1000/1023 = full brightness
+
+    SPI.begin(LCD_SCLK, LCD_MISO, LCD_MOSI);
+    lcd_reset();
+
+    Serial.println("[DISP] LCD reset done, starting init sequence");
+    lcd_writeCmd(0x11); delay(120);
+    Serial.println("[DISP] Sleep-out sent");
+
+    // MADCTL: 0x00 = landscape, no mirror (confirmed working in Waveshare example)
+    lcd_writeCmd(0x36);
+    lcd_writeData(0x20);
+
+    lcd_writeCmd(0x3A); lcd_writeData(0x05);   // 16-bit colour
+
+    lcd_writeCmd(0xB0); lcd_writeData(0x00); lcd_writeData(0xE8);
+
+    lcd_writeCmd(0xB2);
+    lcd_writeData(0x0C); lcd_writeData(0x0C); lcd_writeData(0x00);
+    lcd_writeData(0x33); lcd_writeData(0x33);
+
+    lcd_writeCmd(0xB7); lcd_writeData(0x35);
+    lcd_writeCmd(0xBB); lcd_writeData(0x35);
+    lcd_writeCmd(0xC0); lcd_writeData(0x2C);
+    lcd_writeCmd(0xC2); lcd_writeData(0x01);
+    lcd_writeCmd(0xC3); lcd_writeData(0x13);
+    lcd_writeCmd(0xC4); lcd_writeData(0x20);
+    lcd_writeCmd(0xC6); lcd_writeData(0x0F);
+    lcd_writeCmd(0xD0); lcd_writeData(0xA4); lcd_writeData(0xA1);
+    lcd_writeCmd(0xD6); lcd_writeData(0xA1);
+
+    lcd_writeCmd(0xE0);
+    lcd_writeData(0xF0); lcd_writeData(0x00); lcd_writeData(0x04);
+    lcd_writeData(0x04); lcd_writeData(0x04); lcd_writeData(0x05);
+    lcd_writeData(0x29); lcd_writeData(0x33); lcd_writeData(0x3E);
+    lcd_writeData(0x38); lcd_writeData(0x12); lcd_writeData(0x12);
+    lcd_writeData(0x28); lcd_writeData(0x30);
+
+    lcd_writeCmd(0xE1);
+    lcd_writeData(0xF0); lcd_writeData(0x07); lcd_writeData(0x0A);
+    lcd_writeData(0x0D); lcd_writeData(0x0B); lcd_writeData(0x07);
+    lcd_writeData(0x28); lcd_writeData(0x33); lcd_writeData(0x3E);
+    lcd_writeData(0x36); lcd_writeData(0x14); lcd_writeData(0x14);
+    lcd_writeData(0x29); lcd_writeData(0x32);
+
+    lcd_writeCmd(0x21);          // display inversion ON (IPS panel)
+    lcd_writeCmd(0x11); delay(120);
+    lcd_writeCmd(0x29);          // display ON
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  LVGL flush callback
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void lvglFlush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* colorMap) {
+    lcd_addWindow(area->x1, area->y1, area->x2, area->y2,
+                  (uint16_t*)&colorMap->full);
+    lv_disp_flush_ready(drv);
+}
+
+
+
+// LVGL tick via esp_timer (from Waveshare LVGL_Driver.cpp)
+static void lvglTickCb(void*) {
+    lv_tick_inc(LVGL_TICK_PERIOD_MS);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Colour helper
+// ─────────────────────────────────────────────────────────────────────────────
+#define C(hex) lv_color_hex(hex)
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Settings callbacks
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void cbLimiterSwitch(lv_event_t* e) {
+    bool on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
+    configSetSocLimitEnabled(on);
+    configSave();
+    socLimiterApplyConfig();
+}
+
+static void cbLimiterSocDropdown(lv_event_t* e) {
+    uint16_t idx = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e));
+    configSetMaxChargeSoc(100 - (uint8_t)(idx * 10));
+    configSave();
+    socLimiterApplyConfig();
+}
+
+static void cbChargeSwitch(lv_event_t* e) {
+    bmsSetChargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void cbDischargeSwitch(lv_event_t* e) {
+    bmsSetDischargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void cbBacklightSlider(lv_event_t* e) {
+    int32_t pct = lv_slider_get_value((lv_obj_t*)lv_event_get_target(e));
+    s_blLevel   = (uint16_t)(pct * 10);   // 100% → 1000
+    ledcWrite(LCD_BL, s_blLevel);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Widget helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+static lv_obj_t* makeSwitch(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
+                              lv_event_cb_t cb) {
+    lv_obj_t* sw = lv_switch_create(parent);
+    lv_obj_set_pos(sw, x, y);
+    lv_obj_set_size(sw, 60, 30);
+    lv_obj_set_style_bg_color(sw, C(0x4B5563), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sw, C(0x4F46E5),
+        (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
+    lv_obj_set_style_bg_color(sw, C(0xFFFFFF), LV_PART_KNOB);
+    lv_obj_set_style_border_color(sw, C(0x9CA3AF), LV_PART_KNOB);
+    lv_obj_set_style_border_width(sw, 1, LV_PART_KNOB);
+    if (cb) lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    return sw;
+}
+
+static lv_obj_t* makeLabel(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
+                             lv_coord_t w, const char* text,
+                             const lv_font_t* font = &lv_font_montserrat_16) {
+    lv_obj_t* lbl = lv_label_create(parent);
+    lv_obj_set_pos(lbl, x, y);
+    lv_obj_set_size(lbl, w, 30);
+    lv_label_set_text(lbl, text);
+    lv_obj_set_style_text_color(lbl, C(0x111827), LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl, font, LV_PART_MAIN);
+    return lbl;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Build UI
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void buildUi() {
+    lv_obj_t* scr = lv_scr_act();
+    lv_obj_set_style_bg_color(scr, C(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
+
+    // ── Tabview ───────────────────────────────────────────────────────────
+    lv_obj_t* tv = lv_tabview_create(scr, LV_DIR_TOP, 29);
+    lv_obj_set_pos(tv, 0, 0);
+    lv_obj_set_size(tv, LCD_WIDTH, LCD_HEIGHT);
+    lv_obj_set_style_bg_color(tv, C(0xFFFFFF), LV_PART_MAIN);
+
+    lv_obj_t* tbBtns = lv_tabview_get_tab_btns(tv);
+    lv_obj_set_style_bg_color(tbBtns, C(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_text_color(tbBtns, C(0x111827), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(tbBtns, C(0x4F46E5),
+        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+    lv_obj_set_style_border_side(tbBtns, LV_BORDER_SIDE_BOTTOM,
+        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+    lv_obj_set_style_border_color(tbBtns, C(0x4F46E5),
+        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+    lv_obj_set_style_border_width(tbBtns, 2,
+        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+
+    // ── Tab 0: Battery ────────────────────────────────────────────────────
+    lv_obj_t* tabBat = lv_tabview_add_tab(tv, "Battery");
+    lv_obj_set_style_bg_color(tabBat, C(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_clear_flag(tabBat, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_lblSoc = lv_label_create(tabBat);
+    lv_obj_set_pos(s_lblSoc, 0, 0);
+    lv_obj_set_size(s_lblSoc, 155, 70);
+    lv_label_set_text(s_lblSoc, "--");
+    lv_obj_set_style_text_color(s_lblSoc, C(0x16A34A), LV_PART_MAIN);
+    lv_obj_set_style_text_align(s_lblSoc, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblSoc, &lv_font_montserrat_48, LV_PART_MAIN);
+
+    s_lblCurrent = lv_label_create(tabBat);
+    lv_obj_set_pos(s_lblCurrent, 0, 75);
+    lv_obj_set_size(s_lblCurrent, 155, 60);
+    lv_label_set_text(s_lblCurrent, "-- A");
+    lv_obj_set_style_text_color(s_lblCurrent, C(0xDC2626), LV_PART_MAIN);
+    lv_obj_set_style_text_align(s_lblCurrent, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblCurrent, &lv_font_montserrat_36, LV_PART_MAIN);
+
+    // Vertical divider
+    static lv_point_t divPts[] = { {5, 5}, {5, 135} };
+    lv_obj_t* divLine = lv_line_create(tabBat);
+    lv_line_set_points(divLine, divPts, 2);
+    lv_obj_set_pos(divLine, 150, 0);
+    lv_obj_set_style_line_width(divLine, 3, LV_PART_MAIN);
+    lv_obj_set_style_line_color(divLine, C(0x1A5276), LV_PART_MAIN);
+
+    s_lblTimeLabel = lv_label_create(tabBat);
+    lv_obj_set_pos(s_lblTimeLabel, 165, 5);
+    lv_obj_set_size(s_lblTimeLabel, 150, 30);
+    lv_label_set_text(s_lblTimeLabel, "Time:");
+    lv_obj_set_style_text_color(s_lblTimeLabel, C(0x444444), LV_PART_MAIN);
+    lv_obj_set_style_text_align(s_lblTimeLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblTimeLabel, &lv_font_montserrat_18, LV_PART_MAIN);
+
+    s_lblTimeValue = lv_label_create(tabBat);
+    lv_obj_set_pos(s_lblTimeValue, 165, 35);
+    lv_obj_set_size(s_lblTimeValue, 150, 30);
+    lv_label_set_text(s_lblTimeValue, "--");
+    lv_obj_set_style_text_color(s_lblTimeValue, C(0x111827), LV_PART_MAIN);
+    lv_obj_set_style_text_align(s_lblTimeValue, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblTimeValue, &lv_font_montserrat_20, LV_PART_MAIN);
+
+    // ── Tab 1: Info ───────────────────────────────────────────────────────
+    lv_obj_t* tabInfo = lv_tabview_add_tab(tv, "Info");
+    lv_obj_set_style_bg_color(tabInfo, C(0xFFFFFF), LV_PART_MAIN);
+
+    s_taInfo = lv_textarea_create(tabInfo);
+    lv_obj_set_pos(s_taInfo, 0, 0);
+    lv_obj_set_size(s_taInfo, 314, 137);
+    lv_textarea_set_text(s_taInfo, "Waiting for data...");
+    lv_textarea_set_cursor_click_pos(s_taInfo, false);
+    lv_obj_set_style_bg_color(s_taInfo, C(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_taInfo, C(0x111827), LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_taInfo, 0, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_taInfo, &lv_font_montserrat_16, LV_PART_MAIN);
+
+    // ── Tab 2: Settings ───────────────────────────────────────────────────
+    lv_obj_t* tabSet = lv_tabview_add_tab(tv, "Settings");
+    lv_obj_set_style_bg_color(tabSet, C(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_clear_flag(tabSet, LV_OBJ_FLAG_SCROLLABLE);
+
+    makeLabel(tabSet,   0,   0, 180, "Charge limiter");
+    s_swLimiter = makeSwitch(tabSet, 180, 0, cbLimiterSwitch);
+
+    s_ddLimiterSoc = lv_dropdown_create(tabSet);
+    lv_obj_set_pos(s_ddLimiterSoc, 245, 0);
+    lv_obj_set_size(s_ddLimiterSoc, 70, 30);
+    lv_dropdown_set_options(s_ddLimiterSoc, "100%\n90%\n80%");
+    lv_dropdown_set_selected(s_ddLimiterSoc, 1);
+    lv_obj_set_style_bg_color(s_ddLimiterSoc, C(0xF3F4F6), LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_ddLimiterSoc, C(0x111827), LV_PART_MAIN);
+    lv_obj_add_event_cb(s_ddLimiterSoc, cbLimiterSocDropdown, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    makeLabel(tabSet,   0,  35, 180, "Charge enabled");
+    s_swCharge = makeSwitch(tabSet, 180, 35, cbChargeSwitch);
+
+    makeLabel(tabSet,   0,  70, 180, "Discharge enabled");
+    s_swDischarge = makeSwitch(tabSet, 180, 70, cbDischargeSwitch);
+
+    makeLabel(tabSet,   0, 105, 100, "Backlight");
+    s_sliderBl = lv_slider_create(tabSet);
+    lv_obj_set_pos(s_sliderBl, 105, 110);
+    lv_obj_set_size(s_sliderBl, 205, 20);
+    lv_slider_set_range(s_sliderBl, 0, 100);
+    lv_slider_set_value(s_sliderBl, 100, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_sliderBl, C(0xD1D5DB), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_sliderBl, C(0x4F46E5), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_sliderBl, C(0xFFFFFF), LV_PART_KNOB);
+    lv_obj_set_style_border_color(s_sliderBl, C(0x4F46E5), LV_PART_KNOB);
+    lv_obj_set_style_border_width(s_sliderBl, 2, LV_PART_KNOB);
+    lv_obj_add_event_cb(s_sliderBl, cbBacklightSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Update functions
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void updateBatteryTab() {
+    char buf[32];
+
+    if (bmsIsDataValid()) {
         uint8_t soc = bmsGetSOC();
-        snprintf(buf, sizeof(buf), "%d%%", soc);
-        s_gfx->setTextColor(C_WHITE, C_CARD);
-        s_gfx->setTextSize(3);
-        s_gfx->setCursor(10, 48);
-        s_gfx->print(buf);
-        int16_t barW  = LCD_WIDTH - 24;
-        int16_t filled = (int16_t)((barW * soc) / 100);
-        uint16_t barColor = soc > 50 ? C_GREEN : soc > 20 ? C_ORANGE : C_RED;
-        s_gfx->fillRoundRect(10, 72, barW, 6, 3, C_DARKGRAY);
-        if (filled > 0) s_gfx->fillRoundRect(10, 72, filled, 6, 3, barColor);
+        snprintf(buf, sizeof(buf), "%u%%", soc);
+        lv_label_set_text(s_lblSoc, buf);
+        lv_obj_set_style_text_color(s_lblSoc,
+            soc >= 50 ? C(0x03FC35) : soc >= 20 ? C(0xFF8C00) : C(0xF83516),
+            LV_PART_MAIN);
     } else {
-        s_gfx->setTextColor(C_GRAY, C_CARD);
-        s_gfx->setTextSize(3);
-        s_gfx->setCursor(10, 48);
-        s_gfx->print("--");
+        lv_label_set_text(s_lblSoc, "--");
+        lv_obj_set_style_text_color(s_lblSoc, C(0x707070), LV_PART_MAIN);
     }
 
-    // BMS data card
-    drawCard(4, 86, LCD_WIDTH - 8, 102);
-    int16_t ry = 92;
-    if (bmsOk) {
-        snprintf(buf, sizeof(buf), "%.2fV", bmsGetVoltage());
-        drawRow(10, ry,      "Voltage",  buf);
-        float cur = bmsGetCurrent();
-        snprintf(buf, sizeof(buf), "%.2fA", cur);
-        drawRow(10, ry + 14, "Current",  buf,
-                cur < -0.5f ? C_RED : cur > 0.5f ? C_GREEN : C_WHITE);
-        snprintf(buf, sizeof(buf), "%.2fAh",
-                 bmsGetData().basic.remainCapacity_Ah);
-        drawRow(10, ry + 28, "Remain",   buf);
-        snprintf(buf, sizeof(buf), "%d",
-                 bmsGetData().basic.cycleCount);
-        drawRow(10, ry + 42, "Cycles",   buf);
-        snprintf(buf, sizeof(buf), "%.1fC", bmsGetTemperature(0));
-        drawRow(10, ry + 56, "Temp",     buf);
-        snprintf(buf, sizeof(buf), "%s / %s",
-                 bmsChargeFetOn()    ? "ON" : "OFF",
-                 bmsdischargeFetOn() ? "ON" : "OFF");
-        drawRow(10, ry + 70, "C/D FET",  buf);
-        uint16_t prot = bmsGetData().basic.protectionStatus;
-        if (prot != 0) {
-            snprintf(buf, sizeof(buf), "0x%04X", prot);
-            drawRow(10, ry + 84, "PROT!", buf, C_RED);
-        }
+    float cur = bmsGetCurrent();
+    if (bmsIsDataValid()) {
+        snprintf(buf, sizeof(buf), "%+.1f A", cur);
+        lv_label_set_text(s_lblCurrent, buf);
+        lv_obj_set_style_text_color(s_lblCurrent,
+            cur < -0.5f ? C(0xF83516) : cur > 0.5f ? C(0x03FC35) : C(0x111827),
+            LV_PART_MAIN);
     } else {
-        s_gfx->setTextColor(C_GRAY, C_CARD);
-        s_gfx->setTextSize(1);
-        s_gfx->setCursor(10, ry + 35);
-        s_gfx->print("BMS not connected");
+        lv_label_set_text(s_lblCurrent, "-- A");
+        lv_obj_set_style_text_color(s_lblCurrent, C(0x707070), LV_PART_MAIN);
     }
 
-    // Estimator card
-    drawCard(4, 194, LCD_WIDTH - 8, 48);
-    ry = 200;
     if (batEstIsValid()) {
         const BatEstimate& e = batEstGet();
-        char tbuf[16];
-        if (e.dischargeTimeValid) {
-            batEstFormatTime(e.remainingDischargeTime_s, tbuf, sizeof(tbuf));
-            drawRow(10, ry, "Dischg in", tbuf);
-        } else { drawRow(10, ry, "Dischg in", "N/A"); }
-        if (e.chargeTimeValid) {
+        char tbuf[24];
+        if (cur > 0.5f && e.chargeTimeValid) {
+            lv_label_set_text(s_lblTimeLabel, "Time to full:");
             batEstFormatTime(e.remainingChargeTime_s, tbuf, sizeof(tbuf));
-            drawRow(10, ry + 14, "Chg in", tbuf);
-        } else { drawRow(10, ry + 14, "Chg in", "N/A"); }
-        snprintf(buf, sizeof(buf), "%.1fW", e.power_W);
-        drawRow(10, ry + 28, "Power", buf);
+            lv_label_set_text(s_lblTimeValue, tbuf);
+        } else if (cur < -0.5f && e.dischargeTimeValid) {
+            lv_label_set_text(s_lblTimeLabel, "Time to empty:");
+            batEstFormatTime(e.remainingDischargeTime_s, tbuf, sizeof(tbuf));
+            lv_label_set_text(s_lblTimeValue, tbuf);
+        } else {
+            lv_label_set_text(s_lblTimeLabel, "Time:");
+            lv_label_set_text(s_lblTimeValue, "Idle");
+        }
     } else {
-        s_gfx->setTextColor(C_GRAY, C_CARD);
-        s_gfx->setTextSize(1);
-        s_gfx->setCursor(10, ry + 14);
-        s_gfx->print("No estimate yet");
-    }
-
-    // Status bar
-    drawCard(4, 248, LCD_WIDTH - 8, 28);
-    s_gfx->setTextSize(1);
-    if (wifiOk) {
-        s_gfx->setTextColor(C_GREEN, C_CARD);
-        s_gfx->setCursor(10, 257);
-        s_gfx->print(wifiGetIp());
-    } else {
-        s_gfx->setTextColor(C_ORANGE, C_CARD);
-        s_gfx->setCursor(10, 257);
-        s_gfx->print("WiFi connecting...");
-    }
-
-    if (socLimiterIsLimiting()) {
-        drawCard(4, 282, LCD_WIDTH - 8, 18);
-        s_gfx->setTextColor(C_ORANGE, C_CARD);
-        s_gfx->setTextSize(1);
-        s_gfx->setCursor(24, 287);
-        s_gfx->print("SOC LIMIT ACTIVE");
+        lv_label_set_text(s_lblTimeLabel, "Time:");
+        lv_label_set_text(s_lblTimeValue, "--");
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Public
-// ═══════════════════════════════════════════════════════════════════════════════
+static void updateInfoTab() {
+    uint32_t sec  = millis() / 1000;
+    uint32_t days = sec / 86400; sec %= 86400;
+    uint32_t h    = sec / 3600;  sec %= 3600;
+    uint32_t m    = sec / 60;    sec %= 60;
+
+    char cellBuf[128] = "--";
+    if (bmsIsDataValid()) {
+        const BmsCellData& c = bmsGetData().cells;
+        int pos = 0;
+        for (uint8_t i = 0; i < c.cellCount && pos < (int)sizeof(cellBuf) - 6; i++)
+            pos += snprintf(cellBuf + pos, sizeof(cellBuf) - pos,
+                            "%u ", c.cellVoltage_mV[i]);
+    }
+
+    char buf[400];
+    snprintf(buf, sizeof(buf),
+        "Uptime: %lud %02lu:%02lu:%02lu\n"
+        "IP: %s\n"
+        "BMS: %s\n"
+        "Cells(mV): %s\n"
+        "Voltage: %.2fV\n"
+        "Cycles: %u\n"
+        "MQTT: %s\n"
+        "Temp: %.1fC\n"
+        "SOC limit: %s (%u%%)",
+        days, h, m, sec,
+        wifiIsConnected() ? wifiGetIp().c_str() : "disconnected",
+        bmsGetState() == BmsState::CONNECTED ? "connected" : "searching",
+        cellBuf,
+        bmsGetVoltage(),
+        bmsIsDataValid() ? (unsigned)bmsGetData().basic.cycleCount : 0u,
+        mqttIsConnected() ? "connected" : "disconnected",
+        bmsGetTemperature(0),
+        configGetSocLimitEnabled() ? "on" : "off",
+        (unsigned)configGetMaxChargeSoc());
+
+    lv_textarea_set_text(s_taInfo, buf);
+}
+
+static void updateSettingsTab() {
+    if (configGetSocLimitEnabled())
+        lv_obj_add_state(s_swLimiter, LV_STATE_CHECKED);
+    else
+        lv_obj_clear_state(s_swLimiter, LV_STATE_CHECKED);
+
+    if (bmsChargeFetOn())
+        lv_obj_add_state(s_swCharge, LV_STATE_CHECKED);
+    else
+        lv_obj_clear_state(s_swCharge, LV_STATE_CHECKED);
+
+    if (bmsdischargeFetOn())
+        lv_obj_add_state(s_swDischarge, LV_STATE_CHECKED);
+    else
+        lv_obj_clear_state(s_swDischarge, LV_STATE_CHECKED);
+
+    uint8_t maxSoc = configGetMaxChargeSoc();
+    lv_dropdown_set_selected(s_ddLimiterSoc,
+        maxSoc >= 100 ? 0 : maxSoc >= 90 ? 1 : 2);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Public API
+// ─────────────────────────────────────────────────────────────────────────────
 
 void displayInit() {
-    // Backlight — use LEDC PWM, full brightness
-    ledcAttach(LCD_BL, LCD_BL_FREQ, LCD_BL_RES);
-    ledcWrite(LCD_BL, 255);   // 255 = full brightness
+    lcd_init();   // hardware init, backlight on
 
-    // Allocate GFX objects on the heap — constructor runs now, after GPIO init
-    s_bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI,
-                                  GFX_NOT_DEFINED /*MISO*/);
-    s_gfx = new Arduino_ST7789(
-        s_bus,
-        LCD_RST,   /* RST */
-        0,         /* rotation = 0 */
-        false,     /* IPS = false */
-        172,       /* width */
-        320,       /* height */
-        34,        /* col_offset1 */
-        0,         /* row_offset1 */
-        34,        /* col_offset2 */
-        0          /* row_offset2 */
-    );
+    // LVGL init
+    lv_init();
+    lv_disp_draw_buf_init(&s_drawBuf, s_buf1, s_buf2, LVGL_BUF_LEN);
 
+    static lv_disp_drv_t dispDrv;
+    lv_disp_drv_init(&dispDrv);
+    dispDrv.hor_res      = LCD_WIDTH;
+    dispDrv.ver_res      = LCD_HEIGHT;
+    dispDrv.flush_cb     = lvglFlush;
+    dispDrv.full_refresh = 1;
+    dispDrv.draw_buf     = &s_drawBuf;
+    lv_disp_drv_register(&dispDrv);
 
+    // esp_timer for LVGL tick (more reliable than manual lv_tick_inc in loop)
+    const esp_timer_create_args_t timerArgs = {
+        .callback = lvglTickCb,
+        .name     = "lvgl_tick"
+    };
+    esp_timer_handle_t tickTimer = nullptr;
+    esp_timer_create(&timerArgs, &tickTimer);
+    esp_timer_start_periodic(tickTimer, LVGL_TICK_PERIOD_MS * 1000);
 
-    s_gfx->begin();
+    buildUi();
 
-    s_gfx->fillScreen(C_BG);
-
-    // Splash
-    s_gfx->setTextColor(C_RED);
-    s_gfx->setTextSize(2);
-    s_gfx->setCursor(10, 100);
-    s_gfx->print("BMS Monitor");
-    s_gfx->setTextColor(C_GRAY);
-    s_gfx->setTextSize(1);
-    s_gfx->setCursor(10, 126);
-    s_gfx->print("Initialising...");
-
-    Serial.println("[DISP] Init OK  ST7789 172x320");
+    s_lastRefreshMs = millis();
+    Serial.println("[DISP] LVGL init OK  320x172  MADCTL=0x00");
 }
 
 void displayTask() {
+    lv_timer_handler();   // tick is driven by esp_timer, not here
+
     uint32_t now = millis();
-    if (!s_forceRefresh && now - s_lastRefreshMs < DISPLAY_REFRESH_MS) return;
-    s_lastRefreshMs = now;
-    s_forceRefresh  = false;
-    drawScreen();
+    if (s_forceRefresh || (now - s_lastRefreshMs >= DISPLAY_REFRESH_MS)) {
+        s_lastRefreshMs = now;
+        s_forceRefresh  = false;
+        updateBatteryTab();
+        updateInfoTab();
+        updateSettingsTab();
+    }
 }
 
 void displayRefresh() {
