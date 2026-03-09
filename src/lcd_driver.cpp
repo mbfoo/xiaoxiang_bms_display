@@ -136,7 +136,7 @@ void lcdInit() {
     lcd_writeData(0x36); lcd_writeData(0x14); lcd_writeData(0x14);
     lcd_writeData(0x29); lcd_writeData(0x32);
 
-    lcd_writeCmd(0x21);           // inversion ON (IPS)
+    lcd_writeCmd(0x20);           // inversion OFF
     lcd_writeCmd(0x11); delay(120);
     lcd_writeCmd(0x29);           // display ON
 
