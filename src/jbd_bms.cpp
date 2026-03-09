@@ -1,393 +1,523 @@
+/**
+ * jbd_bms.cpp
+ *
+ * Non-blocking BLE client for JBD/Xiaoxiang BMS.
+ * Requires NimBLE-Arduino >= 2.3.0 (ESP32-C6 support).
+ */
+
 #include "jbd_bms.h"
 #include <NimBLEDevice.h>
 
-// ─── BLE UUIDs ────────────────────────────────────────────────────────────────
-#define JBD_SERVICE_UUID "0000ff00-0000-1000-8000-00805f9b34fb"
-#define JBD_CHAR_RX_UUID "0000ff01-0000-1000-8000-00805f9b34fb"
-#define JBD_CHAR_TX_UUID "0000ff02-0000-1000-8000-00805f9b34fb"
+// ─── UUIDs ───────────────────────────────────────────────────────────────────
+static const char* SVC_UUID   = "ff00";
+static const char* CHR_NOTIFY = "ff01";
+static const char* CHR_WRITE  = "ff02";
 
-// ─── Command frames ───────────────────────────────────────────────────────────
-static const uint8_t CMD_BASIC_INFO[] = {0xDD, 0xA5, 0x03, 0x00, 0xFF, 0xFD, 0x77};
-static const uint8_t CMD_CELL_VOLT[]  = {0xDD, 0xA5, 0x04, 0x00, 0xFF, 0xFC, 0x77};
+// ─── JBD commands ─────────────────────────────────────────────────────────────
+static const uint8_t CMD_BASIC = 0x03;
+static const uint8_t CMD_CELLS = 0x04;
+static const uint8_t CMD_FET   = 0xE1;
 
 // ─── Internal state ───────────────────────────────────────────────────────────
-static BmsData                     s_data;
-static BmsState                    s_state          = BmsState::SCANNING;
-static NimBLEClient*               s_client         = nullptr;
-static NimBLERemoteCharacteristic* s_charTX         = nullptr;
-static NimBLEAddress               s_targetAddress;
+static BmsData   s_data        = {};
+static BmsState  s_state       = BmsState::SCANNING;
+static char      s_devName[32] = "JBD-SP";
+static uint32_t  s_pollMs      = 5000;
 
-static char     s_deviceName[64] = "JBD-SP";
-static uint32_t s_pollMs         = 5000;
-static uint32_t s_lastPollMs     = 0;
-static uint32_t s_lastScanEndMs  = 0;
-static bool     s_deviceFound    = false;
-static bool     s_pendingConnect = false;
-static bool     s_scanActive     = false;
-static bool     s_basicSent      = false;
-static uint32_t s_basicSentMs    = 0;
-static bool     s_cellSent       = false;
-static uint8_t  s_fetCmd         = 0x00;
-static bool     s_fetPending     = false;
-static uint8_t  s_rxBuf[256];
-static uint16_t s_rxLen          = 0;
+static bool      s_fetPending       = false;
+static bool      s_fetChargeReq     = true;
+static bool      s_fetDischargeReq  = true;
 
-#define SCAN_COOLDOWN_MS 5000
+static uint32_t  s_lastPollMs   = 0;
+static uint32_t  s_scanStartMs  = 0;
+static uint32_t  s_connectStartMs = 0;
+static uint16_t  s_scanResultCount = 0;
+
+// Receive reassembly buffer
+static uint8_t   s_rxBuf[128];
+static uint8_t   s_rxLen      = 0;
+static bool      s_rxActive   = false;
+
+// NimBLE handles
+static NimBLEClient*               s_client    = nullptr;
+static NimBLERemoteCharacteristic* s_chrWrite  = nullptr;
+static NimBLERemoteCharacteristic* s_chrNotify = nullptr;
+static NimBLEAddress               s_targetAddr;
+static bool                        s_targetFound = false;
 
 // ─── Forward declarations ─────────────────────────────────────────────────────
-static void parseBasicInfo(const uint8_t* buf, uint16_t len);
-static void parseCellVoltages(const uint8_t* buf, uint16_t len);
-static void printBmsData();
-static bool doConnect();
-static void resetBmsData();
-static void startScan();
+static void     startScan();
+static bool     connectBms();
+static void     sendReadCmd(uint8_t cmd);
+static void     sendFetCmd(bool chg, bool dsg);
+static uint16_t calcChecksum(const uint8_t* data, uint8_t len);
+static void     parseBasicInfo(const uint8_t* buf, uint8_t len);
+static void     parseCellVoltages(const uint8_t* buf, uint8_t len);
+static void     handleNotification(const uint8_t* data, size_t len);
 
-// ─── Notification callback ────────────────────────────────────────────────────
-static void notifyCallback(NimBLERemoteCharacteristic*, uint8_t* pData,
-                           size_t length, bool) {
-    if (s_rxLen + length >= sizeof(s_rxBuf)) {
-        Serial.println("[BMS RX] Buffer overflow – reset");
-        s_rxLen = 0;
-    }
-    memcpy(s_rxBuf + s_rxLen, pData, length);
-    s_rxLen += (uint16_t)length;
 
-    // Wait for end-of-frame marker
-    if (s_rxBuf[s_rxLen - 1] != 0x77) return;
-    if (s_rxBuf[0] != 0xDD) { s_rxLen = 0; return; }
+// ─────────────────────────────────────────────────────────────────────────────
+//  BLE Callbacks
+// ─────────────────────────────────────────────────────────────────────────────
 
-    uint8_t cmd = s_rxBuf[1];
-    if      (cmd == 0x03) parseBasicInfo(s_rxBuf, s_rxLen);
-    else if (cmd == 0x04) { parseCellVoltages(s_rxBuf, s_rxLen); printBmsData(); }
-    else if (cmd == 0xE1) {
-        Serial.printf("[BMS FET] Response: %s\n", s_rxBuf[2] == 0x00 ? "OK" : "ERR");
-    }
-    s_rxLen = 0;
-}
-
-// ─── Scan callbacks ───────────────────────────────────────────────────────────
 class BmsScanCallbacks : public NimBLEScanCallbacks {
     void onResult(const NimBLEAdvertisedDevice* dev) override {
-        // Log every device so we can see what's being found
-        Serial.printf("[BMS SCAN] addr=%s  name=\"%s\"  RSSI=%d  services=%d\n",
-                  dev->getAddress().toString().c_str(),
-                  dev->getName().c_str(),
-                  dev->getRSSI(),
-                  dev->getServiceUUIDCount());
+        s_scanResultCount++;
 
-        bool nameMatch = strlen(s_deviceName) > 0 &&
-                         dev->getName().find(s_deviceName) != std::string::npos;
-        bool uuidMatch = dev->isAdvertisingService(
-                             NimBLEUUID("0000ff00-0000-1000-8000-00805f9b34fb"));
+        // Print every discovered device so the user can verify the target name
+        Serial.printf("[BMS] [scan] #%u  name: %-24s  addr: %s  RSSI: %d dBm\n",
+                      s_scanResultCount,
+                      dev->getName().empty() ? "(no name)" : dev->getName().c_str(),
+                      dev->getAddress().toString().c_str(),
+                      dev->getRSSI());
 
-        if (nameMatch || uuidMatch) {
-        Serial.printf("[BMS SCAN] >>> TARGET FOUND: %s (%s)\n",
-                    dev->getName().c_str(),
-                    dev->getAddress().toString().c_str());
+        if (s_targetFound) return;
 
-        // Force address type to random (1) since a5:... is a random address
-        s_targetAddress  = NimBLEAddress(dev->getAddress().toString().c_str(), 1);
-        s_deviceFound    = true;
-        s_pendingConnect = true;
-        NimBLEDevice::getScan()->stop();
-    }
+        if (dev->getName().find(s_devName) != std::string::npos) {
+            Serial.printf("[BMS] [scan] >>> TARGET FOUND: \"%s\"  addr: %s  RSSI: %d dBm <<<\n",
+                          dev->getName().c_str(),
+                          dev->getAddress().toString().c_str(),
+                          dev->getRSSI());
+            s_targetAddr  = dev->getAddress();
+            s_targetFound = true;
+            NimBLEDevice::getScan()->stop();
+        }
     }
 
-    void onScanEnd(const NimBLEScanResults&, int reason) override {
-        Serial.printf("[BMS SCAN] Scan ended  reason=%d\n", reason);
-        s_scanActive    = false;
-        s_lastScanEndMs = millis();
+    void onScanEnd(const NimBLEScanResults& /*results*/, int reason) override {
+        uint32_t elapsed = millis() - s_scanStartMs;
+        if (s_targetFound) {
+            Serial.printf("[BMS] [scan] Scan stopped after %u ms – target acquired\n", elapsed);
+        } else {
+            Serial.printf("[BMS] [scan] Scan ended (reason %d) after %u ms, %u devices seen – restarting\n",
+                          reason, elapsed, s_scanResultCount);
+            // Restart if device not yet found
+            if (s_state == BmsState::SCANNING) {
+                NimBLEDevice::getScan()->start(0);
+                s_scanStartMs     = millis();
+                s_scanResultCount = 0;
+            }
+        }
     }
 };
 
-static BmsScanCallbacks s_scanCallbacks;
-
-// ─── Start scan ───────────────────────────────────────────────────────────────
-static void startScan() {
-    if (s_scanActive) return;
-    if (millis() - s_lastScanEndMs < SCAN_COOLDOWN_MS) return;
-
-    s_scanActive = true;
-    bool started = NimBLEDevice::getScan()->start(0, false);  // ← 0 = scan indefinitely
-    Serial.printf("[BMS SCAN] indefinite scan started, result=%d\n", started);
-    if (!started) {
-        s_scanActive = false;
-        s_lastScanEndMs = millis();
+class BmsClientCallbacks : public NimBLEClientCallbacks {
+    void onDisconnect(NimBLEClient* client, int reason) override {
+        Serial.printf("[BMS] [connect] Disconnected from %s (reason: %d) after %u ms uptime\n",
+                      client->getPeerAddress().toString().c_str(),
+                      reason,
+                      millis() - s_connectStartMs);
+        s_state       = BmsState::SCANNING;
+        s_targetFound = false;
+        s_chrWrite    = nullptr;
+        s_chrNotify   = nullptr;
+        s_rxActive    = false;
+        s_rxLen       = 0;
+        startScan();
     }
+
+    void onConnect(NimBLEClient* client) override {
+        Serial.printf("[BMS] [connect] TCP/BLE link established to %s\n",
+                      client->getPeerAddress().toString().c_str());
+    }
+};
+
+static BmsScanCallbacks   s_scanCB;
+static BmsClientCallbacks s_clientCB;
+
+static void notifyCB(NimBLERemoteCharacteristic* chr,
+                     uint8_t* data, size_t len, bool /*isNotify*/) {
+    Serial.printf("[BMS] [notify] %u bytes from %s\n",
+                  (unsigned)len, chr->getUUID().toString().c_str());
+    handleNotification(data, len);
 }
 
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  Scan helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void startScan() {
+    s_scanResultCount = 0;
+    s_scanStartMs     = millis();
+
+    NimBLEScan* scan = NimBLEDevice::getScan();
+    scan->setScanCallbacks(&s_scanCB, true);
+    scan->setActiveScan(true);
+    scan->setInterval(100);
+    scan->setWindow(80);
+    scan->start(0);   // 0 ms = scan until stop() is called
+
+    s_state = BmsState::SCANNING;
+    Serial.printf("[BMS] [scan] Started active scan, looking for \"%s\"...\n", s_devName);
+}
 
 
-// ─── Connect ──────────────────────────────────────────────────────────────────
-static bool doConnect() {
-    Serial.printf("[BMS BLE] Connecting to %s  type=%d\n",
-              s_targetAddress.toString().c_str(),
-              (int)s_targetAddress.getType());
-    s_client = NimBLEDevice::createClient();
-    s_client->setConnectTimeout(10);  // ← add this, default may be too short
+// ─────────────────────────────────────────────────────────────────────────────
+//  Connect
+// ─────────────────────────────────────────────────────────────────────────────
 
-    if (!s_client->connect(s_targetAddress, true)) {
-        Serial.printf("[BMS BLE] Connect failed  rc=%d\n",
-                      s_client->getLastError());   // ← add error code
-        NimBLEDevice::deleteClient(s_client);
-        s_client = nullptr;
-        return false;
+static bool connectBms() {
+    s_state           = BmsState::CONNECTING;
+    s_connectStartMs  = millis();
+
+    Serial.printf("[BMS] [connect] Initiating connection to %s...\n",
+                  s_targetAddr.toString().c_str());
+
+    if (s_client == nullptr) {
+        s_client = NimBLEDevice::createClient();
+        s_client->setClientCallbacks(&s_clientCB, false);
+        Serial.println("[BMS] [connect] NimBLE client created");
     }
 
-    NimBLERemoteService* svc = s_client->getService(JBD_SERVICE_UUID);
+    Serial.println("[BMS] [connect] Calling connect() – may take up to ~5 s...");
+    if (!s_client->connect(s_targetAddr)) {
+        Serial.printf("[BMS] [connect] Connection FAILED after %u ms – back to scan\n",
+                      millis() - s_connectStartMs);
+        s_state       = BmsState::DISCONNECTED;
+        s_targetFound = false;
+        startScan();
+        return false;
+    }
+    Serial.printf("[BMS] [connect] Connected in %u ms\n", millis() - s_connectStartMs);
+
+    // ── Service discovery ──
+    Serial.printf("[BMS] [connect] Discovering service 0x%s...\n", SVC_UUID);
+    NimBLERemoteService* svc = s_client->getService(SVC_UUID);
     if (!svc) {
-        Serial.println("[BMS BLE] Service not found");
+        Serial.println("[BMS] [connect] ERROR: Service FF00 not found – disconnecting");
+        s_client->disconnect();
+        return false;
+    }
+    Serial.println("[BMS] [connect] Service FF00 found");
+
+    // ── Characteristic discovery ──
+    Serial.printf("[BMS] [connect] Getting characteristic FF01 (notify)...\n");
+    s_chrNotify = svc->getCharacteristic(CHR_NOTIFY);
+    Serial.printf("[BMS] [connect] Getting characteristic FF02 (write)...\n");
+    s_chrWrite  = svc->getCharacteristic(CHR_WRITE);
+
+    if (!s_chrNotify) {
+        Serial.println("[BMS] [connect] ERROR: Characteristic FF01 not found");
+        s_client->disconnect();
+        return false;
+    }
+    if (!s_chrWrite) {
+        Serial.println("[BMS] [connect] ERROR: Characteristic FF02 not found");
         s_client->disconnect();
         return false;
     }
 
-    NimBLERemoteCharacteristic* charRX = svc->getCharacteristic(JBD_CHAR_RX_UUID);
-    if (!charRX) {
-        Serial.println("[BMS BLE] RX char missing");
-        s_client->disconnect();
-        return false;
+    Serial.printf("[BMS] [connect] FF01 properties: notify=%s  indicate=%s\n",
+                  s_chrNotify->canNotify()   ? "yes" : "no",
+                  s_chrNotify->canIndicate() ? "yes" : "no");
+    Serial.printf("[BMS] [connect] FF02 properties: write=%s  writeNoResp=%s\n",
+                  s_chrWrite->canWrite()            ? "yes" : "no",
+                  s_chrWrite->canWriteNoResponse()  ? "yes" : "no");
+
+    // ── Subscribe ──
+    if (s_chrNotify->canNotify()) {
+        Serial.println("[BMS] [connect] Subscribing to notifications on FF01...");
+        if (!s_chrNotify->subscribe(true, notifyCB)) {
+            Serial.println("[BMS] [connect] ERROR: Subscribe failed – disconnecting");
+            s_client->disconnect();
+            return false;
+        }
+        Serial.println("[BMS] [connect] Subscribed successfully");
+    } else {
+        Serial.println("[BMS] [connect] WARNING: FF01 does not support notify");
     }
 
-    if (charRX->canNotify()) {
-        charRX->subscribe(true, notifyCallback);
+    s_state = BmsState::CONNECTED;
+    Serial.printf("[BMS] [connect] *** BMS ready – polling every %u ms ***\n", s_pollMs);
+
+    if (s_fetPending) {
+        Serial.println("[BMS] [connect] Replaying pending FET command...");
+        sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
+        s_fetPending = false;
     }
 
-    s_charTX = svc->getCharacteristic(JBD_CHAR_TX_UUID);
-    if (!s_charTX) {
-        Serial.println("[BMS BLE] TX char missing");
-        s_client->disconnect();
-        return false;
-    }
-
-    if (s_fetCmd != 0x00) s_fetPending = true;
-    Serial.println("[BMS BLE] Connected and ready");
     return true;
 }
 
-// ─── Send helpers ─────────────────────────────────────────────────────────────
-static void sendCommand(const uint8_t* cmd, size_t len) {
-    if (!s_charTX) return;
-    s_charTX->writeValue(const_cast<uint8_t*>(cmd), len, true);
-}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Protocol helpers
+// ─────────────────────────────────────────────────────────────────────────────
 
 static uint16_t calcChecksum(const uint8_t* data, uint8_t len) {
     uint16_t sum = 0;
     for (uint8_t i = 0; i < len; i++) sum += data[i];
-    return 0x10000 - sum;
+    return 0x10000u - sum;
 }
 
-static void sendMosCommand(uint8_t xx) {
-    uint8_t tmp[]   = {0xE1, 0x02, 0x00, xx};
-    uint16_t chk    = calcChecksum(tmp, sizeof(tmp));
-    uint8_t frame[] = {
-        0xDD, 0x5A, 0xE1, 0x02, 0x00, xx,
-        (uint8_t)(chk >> 8), (uint8_t)(chk & 0xFF), 0x77
+static void sendReadCmd(uint8_t cmd) {
+    if (!s_chrWrite) return;
+    uint8_t payload[2] = { cmd, 0x00 };
+    uint16_t chk = calcChecksum(payload, 2);
+    uint8_t frame[7] = {
+        0xDD, 0xA5, cmd, 0x00,
+        (uint8_t)(chk >> 8), (uint8_t)(chk & 0xFF),
+        0x77
     };
-    s_charTX->writeValue(frame, sizeof(frame), true);
+    Serial.printf("[BMS] [tx] READ cmd=0x%02X  frame: DD A5 %02X 00 %02X %02X 77\n",
+                  cmd, cmd, frame[4], frame[5]);
+    s_chrWrite->writeValue(frame, sizeof(frame), false);
 }
 
-// ─── Reset ────────────────────────────────────────────────────────────────────
-static void resetBmsData() {
-    memset(&s_data, 0, sizeof(s_data));
-    s_data.basic.valid  = false;
-    s_data.cells.valid  = false;
-    s_data.lastUpdateMs = 0;
-    Serial.println("[BMS] Data reset to defaults");
+static void sendFetCmd(bool chg, bool dsg) {
+    if (!s_chrWrite) {
+        Serial.println("[BMS] [fet] Not connected – queuing FET command for later");
+        s_fetPending      = true;
+        s_fetChargeReq    = chg;
+        s_fetDischargeReq = dsg;
+        return;
+    }
+    // Bit1=charge(0=on), Bit0=discharge(0=on) – active-low
+    uint8_t mode = (chg ? 0x00 : 0x02) | (dsg ? 0x00 : 0x01);
+    Serial.printf("[BMS] [fet] Set charge=%s discharge=%s (mode byte=0x%02X)\n",
+                  chg ? "ON" : "OFF", dsg ? "ON" : "OFF", mode);
+    uint8_t payloadForChk[3] = { CMD_FET, 0x02, mode };
+    uint16_t chk = calcChecksum(payloadForChk, 3);
+    uint8_t frame[9] = {
+        0xDD, 0x5A, CMD_FET, 0x02, 0x00, mode,
+        (uint8_t)(chk >> 8), (uint8_t)(chk & 0xFF),
+        0x77
+    };
+    s_chrWrite->writeValue(frame, sizeof(frame), false);
 }
 
-// ─── Parsers ──────────────────────────────────────────────────────────────────
-static void parseBasicInfo(const uint8_t* buf, uint16_t) {
-    if (buf[2] != 0x00 || buf[3] < 23) return;
-    const uint8_t* d     = buf + 4;
-    BmsBasicInfo&  b     = s_data.basic;
-    b.totalVoltage_V     = ((d[0]  << 8) | d[1])  * 0.01f;
-    b.current_A          = (int16_t)((d[2] << 8) | d[3]) * 0.01f;
-    b.remainCapacity_Ah  = ((d[4]  << 8) | d[5])  * 0.01f;
-    b.nominalCapacity_Ah = ((d[6]  << 8) | d[7])  * 0.01f;
-    b.cycleCount         = (d[8]   << 8) | d[9];
-    b.protectionStatus   = (d[16]  << 8) | d[17];
-    b.stateOfCharge_pct  = d[19];
-    b.fetStatus          = d[20];
-    b.numCells           = d[21];
-    b.numNTC             = d[22];
-    for (uint8_t i = 0; i < b.numNTC && i < 8; i++) {
-        uint16_t raw       = (d[23 + i*2] << 8) | d[24 + i*2];
-        b.temperature_C[i] = (raw - 2731) * 0.1f;
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Parsers
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void parseBasicInfo(const uint8_t* buf, uint8_t len) {
+    if (len < 7)  return;
+    if (buf[0] != 0xDD || buf[1] != 0x03 || buf[2] != 0x00) return;
+
+    uint8_t dataLen = buf[3];
+    if (len < (uint8_t)(4 + dataLen + 3)) {
+        Serial.printf("[BMS] [rx] Basic info frame too short (%u bytes, expected %u)\n",
+                      len, 4 + dataLen + 3);
+        return;
+    }
+
+    const uint8_t* d = buf + 4;
+    BmsBasicInfo& b  = s_data.basic;
+
+    b.totalVoltage_V     = (uint16_t)(d[0] << 8 | d[1]) * 0.01f;
+    int16_t rawCurrent   = (int16_t)(d[2] << 8 | d[3]);
+    b.current_A          = rawCurrent * 0.01f;
+    b.remainCapacity_Ah  = (uint16_t)(d[4] << 8 | d[5]) * 0.01f;
+    b.nominalCapacity_Ah = (uint16_t)(d[6] << 8 | d[7]) * 0.01f;
+    b.cycleCount         = (uint16_t)(d[8] << 8 | d[9]);
+    b.protectionStatus   = (uint16_t)(d[20] << 8 | d[21]);
+    b.stateOfCharge_pct  = d[23];
+    b.fetStatus          = d[24];
+    b.numCells           = d[25];
+    b.numNTC             = d[26];
+
+    uint8_t ntc = (b.numNTC > 8) ? 8 : b.numNTC;
+    for (uint8_t i = 0; i < ntc; i++) {
+        uint8_t off = 27 + i * 2;
+        if (off + 1 >= dataLen) break;
+        uint16_t raw = (uint16_t)(d[off] << 8 | d[off + 1]);
+        b.temperature_C[i] = raw * 0.1f - 273.15f;
     }
     b.valid = true;
-    Serial.printf("[BMS] Basic OK  %.2fV  %.2fA  SOC=%d%%\n",
-                  b.totalVoltage_V, b.current_A, b.stateOfCharge_pct);
-}
 
-static void parseCellVoltages(const uint8_t* buf, uint16_t) {
-    if (buf[2] != 0x00) return;
-    const uint8_t* d = buf + 4;
-    BmsCellData&   c = s_data.cells;
-    c.cellCount      = buf[3] / 2;
-    for (uint8_t i = 0; i < c.cellCount && i < 32; i++)
-        c.cellVoltage_mV[i] = (d[i*2] << 8) | d[i*2+1];
-    c.valid             = true;
-    s_data.lastUpdateMs = millis();
-}
-
-static void printBmsData() {
-    if (!s_data.basic.valid) return;
-    BmsBasicInfo& b = s_data.basic;
-    Serial.printf("[BMS] %.2fV  %.2fA  SOC=%d%%  "
-                  "C-FET=%s  D-FET=%s  Cycles=%d\n",
-        b.totalVoltage_V, b.current_A, b.stateOfCharge_pct,
-        (b.fetStatus & 0x01) ? "ON" : "OFF",
-        (b.fetStatus & 0x02) ? "ON" : "OFF",
-        b.cycleCount);
-    if (s_data.cells.valid) {
-        for (uint8_t i = 0; i < s_data.cells.cellCount; i++)
-            Serial.printf("  C%02d: %d mV\n", i+1, s_data.cells.cellVoltage_mV[i]);
+    Serial.printf("[BMS] [rx] Basic info OK │ %.2fV  %.2fA  SOC:%u%%  "
+                  "Rem:%.2fAh  Cyc:%u  FET:0x%02X  Prot:0x%04X  NTC:%u\n",
+                  b.totalVoltage_V, b.current_A, b.stateOfCharge_pct,
+                  b.remainCapacity_Ah, b.cycleCount,
+                  b.fetStatus, b.protectionStatus, b.numNTC);
+    for (uint8_t i = 0; i < ntc; i++) {
+        Serial.printf("[BMS] [rx]   T%u: %.1f °C\n", i, b.temperature_C[i]);
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Public: init / task
-// ═══════════════════════════════════════════════════════════════════════════════
+static void parseCellVoltages(const uint8_t* buf, uint8_t len) {
+    if (len < 7) return;
+    if (buf[0] != 0xDD || buf[1] != 0x04 || buf[2] != 0x00) return;
+
+    uint8_t dataLen = buf[3];
+    if (len < (uint8_t)(4 + dataLen + 3)) {
+        Serial.printf("[BMS] [rx] Cell voltage frame too short (%u bytes, expected %u)\n",
+                      len, 4 + dataLen + 3);
+        return;
+    }
+
+    BmsCellData& c = s_data.cells;
+    c.cellCount = dataLen / 2;
+    if (c.cellCount > 32) c.cellCount = 32;
+
+    const uint8_t* d = buf + 4;
+    uint16_t minMv = 0xFFFF, maxMv = 0;
+    for (uint8_t i = 0; i < c.cellCount; i++) {
+        c.cellVoltage_mV[i] = (uint16_t)(d[i * 2] << 8 | d[i * 2 + 1]);
+        if (c.cellVoltage_mV[i] < minMv) minMv = c.cellVoltage_mV[i];
+        if (c.cellVoltage_mV[i] > maxMv) maxMv = c.cellVoltage_mV[i];
+    }
+    c.valid = true;
+    s_data.lastUpdateMs = millis();
+
+    Serial.printf("[BMS] [rx] Cell voltages OK │ %u cells  min:%u mV  max:%u mV  delta:%u mV\n",
+                  c.cellCount, minMv, maxMv, maxMv - minMv);
+    for (uint8_t i = 0; i < c.cellCount; i++) {
+        Serial.printf("[BMS] [rx]   C%02u: %u mV%s\n",
+                      i + 1, c.cellVoltage_mV[i],
+                      (c.cellVoltage_mV[i] == minMv) ? "  ← min" :
+                      (c.cellVoltage_mV[i] == maxMv) ? "  ← max" : "");
+    }
+}
+
+static void handleNotification(const uint8_t* data, size_t len) {
+    if (len == 0) return;
+
+    if (data[0] == 0xDD) {
+        if (s_rxLen > 0) {
+            Serial.printf("[BMS] [rx] WARNING: discarding incomplete frame (%u bytes)\n", s_rxLen);
+        }
+        s_rxLen    = 0;
+        s_rxActive = true;
+    }
+    if (!s_rxActive) return;
+
+    if (s_rxLen + len > sizeof(s_rxBuf)) {
+        Serial.printf("[BMS] [rx] ERROR: reassembly buffer overflow (%u + %u > %u) – frame dropped\n",
+                      s_rxLen, (unsigned)len, (unsigned)sizeof(s_rxBuf));
+        s_rxActive = false;
+        s_rxLen    = 0;
+        return;
+    }
+
+    memcpy(s_rxBuf + s_rxLen, data, len);
+    s_rxLen += (uint8_t)len;
+
+    Serial.printf("[BMS] [rx] Reassembly: %u/%u bytes (last byte: 0x%02X)\n",
+                  s_rxLen, s_rxLen, s_rxBuf[s_rxLen - 1]);
+
+    if (s_rxBuf[s_rxLen - 1] != 0x77) return;  // frame not yet complete
+
+    Serial.printf("[BMS] [rx] Frame complete: %u bytes, cmd=0x%02X\n", s_rxLen, s_rxBuf[1]);
+    s_rxActive = false;
+
+    if (s_rxLen < 4) { s_rxLen = 0; return; }
+
+    uint8_t cmd = s_rxBuf[1];
+    if      (cmd == CMD_BASIC) { parseBasicInfo(s_rxBuf, s_rxLen);   sendReadCmd(CMD_CELLS); }
+    else if (cmd == CMD_CELLS)   parseCellVoltages(s_rxBuf, s_rxLen);
+    else    Serial.printf("[BMS] [rx] Unknown cmd 0x%02X – frame ignored\n", cmd);
+
+    s_rxLen = 0;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Public API
+// ─────────────────────────────────────────────────────────────────────────────
 
 void bmsInit(const char* deviceName, uint32_t pollMs) {
-    strncpy(s_deviceName, deviceName, sizeof(s_deviceName) - 1);
+    strncpy(s_devName, deviceName, sizeof(s_devName) - 1);
     s_pollMs = pollMs;
-    resetBmsData();
+    memset(&s_data, 0, sizeof(s_data));
 
-    NimBLEDevice::init("ESP32-BMS");
-    NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);  // ← add this
-    NimBLEDevice::setSecurityAuth(false, false, false);
-    NimBLEDevice::setPower(3);
-    delay(500);
+    Serial.printf("[BMS] Init – looking for \"%s\", poll interval %u ms\n",
+                  s_devName, s_pollMs);
 
-    // Configure scan ONCE here — not inside startScan()
-    NimBLEScan* scan = NimBLEDevice::getScan();
-    scan->setScanCallbacks(&s_scanCallbacks, true);
-    scan->setActiveScan(false);   // passive — JBD BMS works better with this
-    scan->setInterval(100);
-    scan->setWindow(100);
-    // ← do NOT call setMaxResults(0)
+    NimBLEDevice::init("");
+    NimBLEDevice::setPower(9);
+    Serial.println("[BMS] NimBLE stack initialised, TX power +9 dBm");
 
-    Serial.printf("[BMS] Init – scanning for \"%s\"  poll=%lums\n",
-                  s_deviceName, s_pollMs);
-    s_state = BmsState::SCANNING;
     startScan();
 }
 
-
 void bmsTask() {
-    uint32_t now = millis();
     switch (s_state) {
 
-    case BmsState::SCANNING:
-
-        // Stop indefinite scan after 30s and restart after cooldown
-        if (s_scanActive && millis() - s_lastScanEndMs > 30000) {
-            NimBLEDevice::getScan()->stop();  // triggers onScanEnd → s_scanActive = false
-        }
-        if (s_deviceFound && s_pendingConnect) {
-            s_pendingConnect = false;
-            s_state          = BmsState::CONNECTING;
-            Serial.println("[BMS] Device found – connecting");
-        } else if (!s_scanActive) {
-            startScan();
-        }
-        break;
-
-    case BmsState::CONNECTING:
-        if (doConnect()) {
-            s_state      = BmsState::CONNECTED;
-            s_lastPollMs = now;
-            s_basicSent  = false;
-            s_cellSent   = false;
-        } else {
-            Serial.println("[BMS] Connect failed – back to scanning");
-            resetBmsData();
-            s_deviceFound   = false;
-            s_state         = BmsState::SCANNING;
-            s_lastScanEndMs = now;   // enforce cooldown before next scan
-        }
-        break;
-
-    case BmsState::CONNECTED:
-        if (!s_client || !s_client->isConnected()) {
-            Serial.println("[BMS] Connection lost");
-            s_state  = BmsState::DISCONNECTED;
-            s_charTX = nullptr;
-            s_rxLen  = 0;
+        case BmsState::SCANNING:
+            if (s_targetFound) connectBms();
             break;
-        }
 
-        if (s_fetPending) {
-            sendMosCommand(s_fetCmd);
-            s_fetPending = false;
-        }
+        case BmsState::CONNECTING:
+            break;
 
-        if (!s_basicSent && now - s_lastPollMs >= s_pollMs) {
-            sendCommand(CMD_BASIC_INFO, sizeof(CMD_BASIC_INFO));
-            s_basicSent   = true;
-            s_basicSentMs = now;
-            s_cellSent    = false;
-        }
-        if (s_basicSent && !s_cellSent && now - s_basicSentMs >= 300) {
-            sendCommand(CMD_CELL_VOLT, sizeof(CMD_CELL_VOLT));
-            s_cellSent   = true;
-            s_lastPollMs = now;
-            s_basicSent  = false;
-        }
-        break;
+        case BmsState::CONNECTED:
+            if (!s_client || !s_client->isConnected()) {
+                Serial.println("[BMS] [task] Client no longer connected – switching to DISCONNECTED");
+                s_state = BmsState::DISCONNECTED;
+                break;
+            }
+            if ((millis() - s_lastPollMs) >= s_pollMs) {
+                s_lastPollMs = millis();
+                Serial.printf("[BMS] [poll] Requesting basic info (t=%lu ms)\n", s_lastPollMs);
+                s_rxLen    = 0;
+                s_rxActive = false;
+                sendReadCmd(CMD_BASIC);
+            }
+            break;
 
-    case BmsState::DISCONNECTED:
-        if (s_client) {
-            NimBLEDevice::deleteClient(s_client);
-            s_client = nullptr;
-        }
-        s_charTX      = nullptr;
-        s_rxLen       = 0;
-        s_deviceFound = false;
-        s_fetPending  = (s_fetCmd != 0x00);
-        resetBmsData();
-        s_state         = BmsState::SCANNING;
-        s_lastScanEndMs = now;   // enforce cooldown before first scan after disconnect
-        Serial.println("[BMS] Disconnected – will rescan");
-        break;
+        case BmsState::DISCONNECTED:
+            Serial.println("[BMS] [task] State DISCONNECTED – restarting scan");
+            s_targetFound = false;
+            startScan();
+            s_state = BmsState::SCANNING;
+            break;
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Public: API
-// ═══════════════════════════════════════════════════════════════════════════════
 
-const BmsData& bmsGetData()           { return s_data; }
-bool     bmsIsDataValid()             { return s_data.basic.valid && s_data.cells.valid; }
-BmsState bmsGetState()                { return s_state; }
-float    bmsGetVoltage()              { return s_data.basic.valid ? s_data.basic.totalVoltage_V    : 0.0f; }
-float    bmsGetCurrent()              { return s_data.basic.valid ? s_data.basic.current_A         : 0.0f; }
-uint8_t  bmsGetSOC()                  { return s_data.basic.valid ? s_data.basic.stateOfCharge_pct : 0; }
-bool     bmsIsCharging()              { return s_data.basic.valid && s_data.basic.current_A > 0.0f; }
-bool     bmsIsDischarging()           { return s_data.basic.valid && s_data.basic.current_A < 0.0f; }
-bool     bmsChargeFetOn()             { return s_data.basic.valid && (s_data.basic.fetStatus & 0x01); }
-bool     bmsdischargeFetOn()          { return s_data.basic.valid && (s_data.basic.fetStatus & 0x02); }
+// ─── Getters ─────────────────────────────────────────────────────────────────
 
-float bmsGetTemperature(uint8_t i) {
-    return (s_data.basic.valid && i < s_data.basic.numNTC)
-           ? s_data.basic.temperature_C[i] : 0.0f;
+const BmsData& bmsGetData()     { return s_data; }
+bool           bmsIsDataValid() { return s_data.basic.valid && s_data.cells.valid; }
+BmsState       bmsGetState()    { return s_state; }
+
+float    bmsGetVoltage()               { return s_data.basic.valid ? s_data.basic.totalVoltage_V    : 0.0f; }
+float    bmsGetCurrent()               { return s_data.basic.valid ? s_data.basic.current_A         : 0.0f; }
+uint8_t  bmsGetSOC()                   { return s_data.basic.valid ? s_data.basic.stateOfCharge_pct : 0;    }
+float    bmsGetTemperature(uint8_t idx) {
+    if (!s_data.basic.valid || idx >= s_data.basic.numNTC) return 0.0f;
+    return s_data.basic.temperature_C[idx];
 }
-uint16_t bmsGetCellVoltage(uint8_t i) {
-    return (s_data.cells.valid && i < s_data.cells.cellCount)
-           ? s_data.cells.cellVoltage_mV[i] : 0;
+uint16_t bmsGetCellVoltage(uint8_t idx) {
+    if (!s_data.cells.valid || idx >= s_data.cells.cellCount) return 0;
+    return s_data.cells.cellVoltage_mV[idx];
 }
 
-void bmsSetFets(bool chargeEn, bool dischargeEn) {
-    uint8_t xx = 0x00;
-    if (!chargeEn)    xx |= 0x01;
-    if (!dischargeEn) xx |= 0x02;
-    s_fetCmd     = xx;
-    s_fetPending = true;
-    Serial.printf("[BMS FET] Queued: charge=%s  discharge=%s\n",
-                  chargeEn ? "ON" : "OFF", dischargeEn ? "ON" : "OFF");
+bool bmsIsCharging()     { return s_data.basic.valid && s_data.basic.current_A > 0.0f; }
+bool bmsIsDischarging()  { return s_data.basic.valid && s_data.basic.current_A < 0.0f; }
+bool bmsChargeFetOn()    { return s_data.basic.valid && (s_data.basic.fetStatus & 0x02); }
+bool bmsdischargeFetOn() { return s_data.basic.valid && (s_data.basic.fetStatus & 0x01); }
+
+
+// ─── FET control ─────────────────────────────────────────────────────────────
+
+void bmsSetChargeFet(bool enable) {
+    s_fetChargeReq    = enable;
+    s_fetDischargeReq = bmsdischargeFetOn();
+    if (s_state == BmsState::CONNECTED) sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
+    else { Serial.println("[BMS] [fet] Not connected – queuing charge FET change"); s_fetPending = true; }
 }
-void bmsSetChargeFet(bool en)    { bmsSetFets(en,  !(s_fetCmd & 0x02)); }
-void bmsSetDischargeFet(bool en) { bmsSetFets(!(s_fetCmd & 0x01), en); }
-void bmsApplyFetState()          { s_fetPending = true; }
+
+void bmsSetDischargeFet(bool enable) {
+    s_fetChargeReq    = bmsChargeFetOn();
+    s_fetDischargeReq = enable;
+    if (s_state == BmsState::CONNECTED) sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
+    else { Serial.println("[BMS] [fet] Not connected – queuing discharge FET change"); s_fetPending = true; }
+}
+
+void bmsSetFets(bool chargeEnable, bool dischargeEnable) {
+    s_fetChargeReq    = chargeEnable;
+    s_fetDischargeReq = dischargeEnable;
+    if (s_state == BmsState::CONNECTED) sendFetCmd(chargeEnable, dischargeEnable);
+    else { Serial.println("[BMS] [fet] Not connected – queuing FET state change"); s_fetPending = true; }
+}
+
+void bmsApplyFetState() {
+    if (s_state == BmsState::CONNECTED) {
+        Serial.println("[BMS] [fet] Re-applying FET state");
+        sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
+    }
+}

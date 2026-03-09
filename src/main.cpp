@@ -22,30 +22,32 @@ void setup() {
 
     watchdogInit();   // start HW watchdog early so hangs during init are caught
 
-    // wifiInit();
+    wifiInit();
 
     bmsInit(configGetBmsDeviceName(), 5000);   // device name fragment, poll interval ms
     batEstInit();         // uses default tau = BAT_EST_TAU_S (30 s)
     socLimiterInit();
-    // webServerInit();
+    webServerInit();
     mqttInit();
 }
 
 void loop() {
     watchdogTask();   // feed HW WDT + check BMS timeout — must be first
-    // wifiTask();   // non-blocking WiFi state machine
+    // wifiSetEnabled(bmsGetState() == BmsState::CONNECTED); // WiFi (and everything that depends on it) is only active while the BMS is connected. On disconnect the radio is powered off immediately.
+    // wifiSetEnabled(true);
+    wifiTask();   // non-blocking WiFi state machine
     bmsTask();   // non-blocking – drives all BMS BLE logic
     batEstTask();   // non-blocking, recalculates every BAT_EST_UPDATE_INTERVAL_MS
     socLimiterTask();   // evaluates every SOC_LIMITER_CHECK_INTERVAL_MS
-    // webServerTask();   // non-blocking handleClient()
+    webServerTask();   // non-blocking handleClient()
     mqttTask();
     displayTask();    // refreshes every 1 s, non-blocking
 
     // ── Example: consume BMS data from another module ────────────────────────
     static uint32_t lastPrint = 0;
-    if (millis() - lastPrint >= 6000) {
+    if (millis() - lastPrint >= 20000) {
         Serial.printf("[MAIN] BMS State: %d\n", bmsGetState());
-        // wifiPrint();
+        wifiPrint();
         batEstPrint();
         socLimiterPrint();
         watchdogPrint();

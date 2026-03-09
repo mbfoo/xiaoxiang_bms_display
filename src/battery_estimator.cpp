@@ -55,7 +55,7 @@ void batEstTask() {
 
     // ── Require valid BMS data ────────────────────────────────────────────────
     if (!bmsIsDataValid()) {
-        Serial.println("[BAT EST] Waiting for valid BMS data...");
+        // Serial.println("[BAT EST] Waiting for valid BMS data...");
         s_est.valid = false;
         return;
     }
@@ -123,10 +123,10 @@ void batEstTask() {
 
     s_est.valid = true;
 
-    Serial.printf("[BAT EST] I_raw=%.3fA  I_filt=%.3fA  alpha=%.4f  "
-                  "SOC=%d%%  remain=%.3fAh  toFull=%.3fAh\n",
-                  rawCurrent, s_filteredCurrent, s_emaAlpha,
-                  soc, remainCap_Ah, toFull_Ah);
+    // Serial.printf("[BAT EST] I_raw=%.3fA  I_filt=%.3fA  alpha=%.4f  "
+    //               "SOC=%d%%  remain=%.3fAh  toFull=%.3fAh\n",
+    //               rawCurrent, s_filteredCurrent, s_emaAlpha,
+    //               soc, remainCap_Ah, toFull_Ah);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
