@@ -1,11 +1,12 @@
 /**
  * display.cpp
- * LVGL 8.x – Waveshare ESP32-C6-LCD-1.47 (ST7789 172×320 + AXS5106L touch)
- * Confirmed working: MADCTL=0x20, no BGR swap, LV_COLOR_16_SWAP=1
- * Touch: pure Wire at 0x63, two separate transactions (no repeated-start)
+ * LVGL 8.x UI layer for Waveshare ESP32-C6-LCD-1.47
+ * Hardware access via lcd_driver / touch_driver.
  */
 
 #include "display.h"
+#include "lcd_driver.h"
+#include "touch_driver.h"
 #include "jbd_bms.h"
 #include "battery_estimator.h"
 #include "wifi_manager.h"
@@ -14,59 +15,20 @@
 #include "config_store.h"
 
 #include <Arduino.h>
-#include <SPI.h>
-#include <Wire.h>
 #include <lvgl.h>
 #include <esp_timer.h>
 
-#include "esp_lcd_touch_axs5106l.h"
-
-
-// ─── LCD pins ─────────────────────────────────────────────────────────────────
-#define LCD_MOSI     2
-#define LCD_SCLK     1
-#define LCD_MISO    -1
-#define LCD_CS      14
-#define LCD_DC      15
-#define LCD_RST     22
-#define LCD_BL      23
-#define LCD_BL_FREQ  1000
-#define LCD_BL_RES     10
-
-// ─── Touch pins ───────────────────────────────────────────────────────────────
-#define TOUCH_SDA   18
-#define TOUCH_SCL   19
-#define TOUCH_INT   21
-#define TOUCH_RST   20
-#define TOUCH_ADDR  0x63
-
-// ─── Panel geometry ───────────────────────────────────────────────────────────
-#define LCD_NATIVE_W   172
-#define LCD_NATIVE_H   320
-#define LCD_WIDTH      320
-#define LCD_HEIGHT     172
-#define LCD_OFFSET_X    34
-#define SPI_FREQ    80000000
-
-// ─── Backlight ────────────────────────────────────────────────────────────────
-static uint16_t s_blLevel = 1000;
-
 // ─── LVGL buffers ─────────────────────────────────────────────────────────────
-#define LVGL_BUF_LEN  (LCD_WIDTH * LCD_HEIGHT / 20)
+#define LVGL_BUF_LEN        (LCD_WIDTH * LCD_HEIGHT / 20)
+#define LVGL_TICK_PERIOD_MS  5
+#define DISPLAY_REFRESH_MS   1000
+
 static lv_disp_draw_buf_t s_drawBuf;
 static lv_color_t         s_buf1[LVGL_BUF_LEN];
 static lv_color_t         s_buf2[LVGL_BUF_LEN];
 
-// ─── Timing ───────────────────────────────────────────────────────────────────
-#define DISPLAY_REFRESH_MS  1000
-#define LVGL_TICK_PERIOD_MS    5
 static uint32_t s_lastRefreshMs = 0;
 static bool     s_forceRefresh  = false;
-
-// ─── Touch state ──────────────────────────────────────────────────────────────
-static int16_t s_touchX        = 0;
-static int16_t s_touchY        = 0;
-static bool    s_touchAvailable = false;
 
 // ─── Widget handles ───────────────────────────────────────────────────────────
 static lv_obj_t* s_lblSoc       = nullptr;
@@ -80,185 +42,22 @@ static lv_obj_t* s_swCharge     = nullptr;
 static lv_obj_t* s_swDischarge  = nullptr;
 static lv_obj_t* s_sliderBl     = nullptr;
 
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  ST7789 low-level SPI driver
-// ─────────────────────────────────────────────────────────────────────────────
-
-static void lcd_writeCmd(uint8_t cmd) {
-    SPI.beginTransaction(SPISettings(SPI_FREQ, MSBFIRST, SPI_MODE0));
-    digitalWrite(LCD_CS, LOW);
-    digitalWrite(LCD_DC, LOW);
-    SPI.transfer(cmd);
-    digitalWrite(LCD_CS, HIGH);
-    SPI.endTransaction();
-}
-
-static void lcd_writeData(uint8_t data) {
-    SPI.beginTransaction(SPISettings(SPI_FREQ, MSBFIRST, SPI_MODE0));
-    digitalWrite(LCD_CS, LOW);
-    digitalWrite(LCD_DC, HIGH);
-    SPI.transfer(data);
-    digitalWrite(LCD_CS, HIGH);
-    SPI.endTransaction();
-}
-
-static void lcd_writeDataBuf(uint8_t* buf, uint32_t len) {
-    SPI.beginTransaction(SPISettings(SPI_FREQ, MSBFIRST, SPI_MODE0));
-    digitalWrite(LCD_CS, LOW);
-    digitalWrite(LCD_DC, HIGH);
-    uint8_t dummy[len];
-    SPI.transferBytes(buf, dummy, len);
-    digitalWrite(LCD_CS, HIGH);
-    SPI.endTransaction();
-}
-
-static void lcd_reset() {
-    digitalWrite(LCD_CS,  LOW);  delay(50);
-    digitalWrite(LCD_RST, LOW);  delay(50);
-    digitalWrite(LCD_RST, HIGH); delay(50);
-}
-
-static void lcd_setCursor(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2) {
-    lcd_writeCmd(0x2A);
-    lcd_writeData(x1 >> 8);
-    lcd_writeData(x1 & 0xFF);
-    lcd_writeData(x2 >> 8);
-    lcd_writeData(x2 & 0xFF);
-
-    lcd_writeCmd(0x2B);
-    lcd_writeData((y1 + LCD_OFFSET_X) >> 8);
-    lcd_writeData((y1 + LCD_OFFSET_X) & 0xFF);
-    lcd_writeData((y2 + LCD_OFFSET_X) >> 8);
-    lcd_writeData((y2 + LCD_OFFSET_X) & 0xFF);
-
-    lcd_writeCmd(0x2C);
-}
-
-static void lcd_addWindow(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2,
-                           uint16_t* color) {
-    uint32_t bytes = (uint32_t)(x2 - x1 + 1) * (y2 - y1 + 1) * 2;
-    lcd_setCursor(x1, y1, x2, y2);
-    lcd_writeDataBuf((uint8_t*)color, bytes);
-}
-
-static void lcd_init() {
-    pinMode(LCD_CS,  OUTPUT);
-    pinMode(LCD_DC,  OUTPUT);
-    pinMode(LCD_RST, OUTPUT);
-    digitalWrite(LCD_CS,  HIGH);
-    digitalWrite(LCD_DC,  HIGH);
-    digitalWrite(LCD_RST, HIGH);
-
-    ledcAttach(LCD_BL, LCD_BL_FREQ, LCD_BL_RES);
-    ledcWrite(LCD_BL, s_blLevel);
-
-    SPI.begin(LCD_SCLK, LCD_MISO, LCD_MOSI);
-    lcd_reset();
-
-    lcd_writeCmd(0x11); delay(120);
-
-    lcd_writeCmd(0x36); lcd_writeData(0x20);   // MADCTL: landscape, no mirror
-    lcd_writeCmd(0x3A); lcd_writeData(0x05);   // RGB565
-
-    lcd_writeCmd(0xB0); lcd_writeData(0x00); lcd_writeData(0xE8);
-    lcd_writeCmd(0xB2);
-    lcd_writeData(0x0C); lcd_writeData(0x0C); lcd_writeData(0x00);
-    lcd_writeData(0x33); lcd_writeData(0x33);
-    lcd_writeCmd(0xB7); lcd_writeData(0x35);
-    lcd_writeCmd(0xBB); lcd_writeData(0x35);
-    lcd_writeCmd(0xC0); lcd_writeData(0x2C);
-    lcd_writeCmd(0xC2); lcd_writeData(0x01);
-    lcd_writeCmd(0xC3); lcd_writeData(0x13);
-    lcd_writeCmd(0xC4); lcd_writeData(0x20);
-    lcd_writeCmd(0xC6); lcd_writeData(0x0F);
-    lcd_writeCmd(0xD0); lcd_writeData(0xA4); lcd_writeData(0xA1);
-    lcd_writeCmd(0xD6); lcd_writeData(0xA1);
-
-    lcd_writeCmd(0xE0);
-    lcd_writeData(0xF0); lcd_writeData(0x00); lcd_writeData(0x04);
-    lcd_writeData(0x04); lcd_writeData(0x04); lcd_writeData(0x05);
-    lcd_writeData(0x29); lcd_writeData(0x33); lcd_writeData(0x3E);
-    lcd_writeData(0x38); lcd_writeData(0x12); lcd_writeData(0x12);
-    lcd_writeData(0x28); lcd_writeData(0x30);
-
-    lcd_writeCmd(0xE1);
-    lcd_writeData(0xF0); lcd_writeData(0x07); lcd_writeData(0x0A);
-    lcd_writeData(0x0D); lcd_writeData(0x0B); lcd_writeData(0x07);
-    lcd_writeData(0x28); lcd_writeData(0x33); lcd_writeData(0x3E);
-    lcd_writeData(0x36); lcd_writeData(0x14); lcd_writeData(0x14);
-    lcd_writeData(0x29); lcd_writeData(0x32);
-
-    lcd_writeCmd(0x21);          // inversion ON (IPS)
-    lcd_writeCmd(0x11); delay(120);
-    lcd_writeCmd(0x29);          // display ON
-
-    Serial.println("[DISP] ST7789 init OK");
-}
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  AXS5106L touch driver – pure Wire, two separate transactions
-// ─────────────────────────────────────────────────────────────────────────────
-
-static void touch_init() {
-    Wire.begin(TOUCH_SDA, TOUCH_SCL);  // default 100kHz, no speed needed
-    bsp_touch_init(&Wire, TOUCH_RST, TOUCH_INT,
-                   1,           // rotation 1 = landscape (matches our MADCTL=0x20)
-                   LCD_WIDTH,   // 320
-                   LCD_HEIGHT); // 172
-    s_touchAvailable = true;
-    Serial.println("[TOUCH] bsp_touch_init done");
-}
-
-
-
-
+// ─── Colour helper ────────────────────────────────────────────────────────────
+#define C(hex) lv_color_hex(hex)
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  LVGL callbacks
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void lvglFlush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* colorMap) {
-    lcd_addWindow(area->x1, area->y1, area->x2, area->y2,
-                  (uint16_t*)&colorMap->full);
+    lcdAddWindow(area->x1, area->y1, area->x2, area->y2,
+                 (uint16_t*)&colorMap->full);
     lv_disp_flush_ready(drv);
 }
 
 static void lvglTickCb(void*) {
     lv_tick_inc(LVGL_TICK_PERIOD_MS);
 }
-
-static void lvglTouchRead(lv_indev_drv_t* drv, lv_indev_data_t* data) {
-    if (!s_touchAvailable) {
-        data->state = LV_INDEV_STATE_REL;
-        return;
-    }
-
-    touch_data_t td;
-    bsp_touch_read();                                    // update internal state
-    bool pressed = bsp_touch_get_coordinates(&td);       // get coords
-
-    if (pressed) {
-        s_touchX      = td.coords[0].x;
-        s_touchY      = td.coords[0].y;
-        data->point.x = s_touchX;
-        data->point.y = s_touchY;
-        data->state   = LV_INDEV_STATE_PR;
-        Serial.printf("[TOUCH] x=%d y=%d\n", s_touchX, s_touchY);
-    } else {
-        data->point.x = s_touchX;
-        data->point.y = s_touchY;
-        data->state   = LV_INDEV_STATE_REL;
-    }
-}
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  Colour helper
-// ─────────────────────────────────────────────────────────────────────────────
-#define C(hex) lv_color_hex(hex)
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Settings callbacks
@@ -288,10 +87,8 @@ static void cbDischargeSwitch(lv_event_t* e) {
 
 static void cbBacklightSlider(lv_event_t* e) {
     int32_t pct = lv_slider_get_value((lv_obj_t*)lv_event_get_target(e));
-    s_blLevel   = (uint16_t)(pct * 10);
-    ledcWrite(LCD_BL, s_blLevel);
+    lcdSetBacklight((uint8_t)pct);
 }
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Widget helpers
@@ -323,7 +120,6 @@ static lv_obj_t* makeLabel(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_style_text_font(lbl, font, LV_PART_MAIN);
     return lbl;
 }
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Build UI
@@ -446,7 +242,6 @@ static void buildUi() {
     lv_obj_add_event_cb(s_sliderBl, cbBacklightSlider, LV_EVENT_VALUE_CHANGED, nullptr);
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  Update functions
 // ─────────────────────────────────────────────────────────────────────────────
@@ -560,13 +355,12 @@ static void updateSettingsTab() {
         maxSoc >= 100 ? 0 : maxSoc >= 90 ? 1 : 2);
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  Public API
 // ─────────────────────────────────────────────────────────────────────────────
 
 void displayInit() {
-    lcd_init();
+    lcdInit();
 
     lv_init();
     lv_disp_draw_buf_init(&s_drawBuf, s_buf1, s_buf2, LVGL_BUF_LEN);
@@ -580,15 +374,13 @@ void displayInit() {
     dispDrv.draw_buf     = &s_drawBuf;
     lv_disp_drv_register(&dispDrv);
 
-    // Touch input device
-    touch_init();
+    touchInit();
     static lv_indev_drv_t indevDrv;
     lv_indev_drv_init(&indevDrv);
     indevDrv.type    = LV_INDEV_TYPE_POINTER;
     indevDrv.read_cb = lvglTouchRead;
     lv_indev_drv_register(&indevDrv);
 
-    // LVGL tick via esp_timer
     const esp_timer_create_args_t timerArgs = {
         .callback = lvglTickCb,
         .name     = "lvgl_tick"
