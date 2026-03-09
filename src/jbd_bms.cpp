@@ -55,6 +55,10 @@ static void     parseBasicInfo(const uint8_t* buf, uint8_t len);
 static void     parseCellVoltages(const uint8_t* buf, uint8_t len);
 static void     handleNotification(const uint8_t* data, size_t len);
 
+// Set by notify callback to request CMD_CELLS; consumed by bmsTask()
+static bool s_requestCells = false;
+
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  BLE Callbacks
@@ -406,7 +410,7 @@ static void handleNotification(const uint8_t* data, size_t len) {
     if (s_rxLen < 4) { s_rxLen = 0; return; }
 
     uint8_t cmd = s_rxBuf[1];
-    if      (cmd == CMD_BASIC) { parseBasicInfo(s_rxBuf, s_rxLen);   sendReadCmd(CMD_CELLS); }
+    if      (cmd == CMD_BASIC) { parseBasicInfo(s_rxBuf, s_rxLen);   s_requestCells = true; }
     else if (cmd == CMD_CELLS)   parseCellVoltages(s_rxBuf, s_rxLen);
     else    Serial.printf("[BMS] [rx] Unknown cmd 0x%02X – frame ignored\n", cmd);
 
@@ -449,14 +453,22 @@ void bmsTask() {
                 s_state = BmsState::DISCONNECTED;
                 break;
             }
+            // CMD_CELLS request deferred from notify callback – send now from loop() context
+            if (s_requestCells) {
+                s_requestCells = false;
+                Serial.println("[BMS] [poll] Requesting cell voltages (deferred)");
+                sendReadCmd(CMD_CELLS);
+            }
             if ((millis() - s_lastPollMs) >= s_pollMs) {
-                s_lastPollMs = millis();
+                s_lastPollMs   = millis();
+                s_requestCells = false;   // cancel any pending cell request; fresh cycle starts
                 Serial.printf("[BMS] [poll] Requesting basic info (t=%lu ms)\n", s_lastPollMs);
                 s_rxLen    = 0;
                 s_rxActive = false;
                 sendReadCmd(CMD_BASIC);
             }
             break;
+
 
         case BmsState::DISCONNECTED:
             Serial.println("[BMS] [task] State DISCONNECTED – restarting scan");
