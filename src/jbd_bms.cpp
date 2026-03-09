@@ -58,6 +58,9 @@ static void     handleNotification(const uint8_t* data, size_t len);
 // Set by notify callback to request CMD_CELLS; consumed by bmsTask()
 static bool s_requestCells = false;
 
+static uint32_t s_basicReceivedMs = 0;   // when CMD_BASIC response arrived
+
+
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -266,7 +269,7 @@ static void sendReadCmd(uint8_t cmd) {
     };
     Serial.printf("[BMS] [tx] READ cmd=0x%02X  frame: DD A5 %02X 00 %02X %02X 77\n",
                   cmd, cmd, frame[4], frame[5]);
-    s_chrWrite->writeValue(frame, sizeof(frame), false);
+    s_chrWrite->writeValue(frame, sizeof(frame), true);
 }
 
 static void sendFetCmd(bool chg, bool dsg) {
@@ -277,19 +280,25 @@ static void sendFetCmd(bool chg, bool dsg) {
         s_fetDischargeReq = dsg;
         return;
     }
-    // Bit1=charge(0=on), Bit0=discharge(0=on) – active-low
-    uint8_t mode = (chg ? 0x00 : 0x02) | (dsg ? 0x00 : 0x01);
-    Serial.printf("[BMS] [fet] Set charge=%s discharge=%s (mode byte=0x%02X)\n",
-                  chg ? "ON" : "OFF", dsg ? "ON" : "OFF", mode);
-    uint8_t payloadForChk[3] = { CMD_FET, 0x02, mode };
-    uint16_t chk = calcChecksum(payloadForChk, 3);
+    uint8_t xx = 0x00;
+    if (!chg) xx |= 0x01;   // bit0 = charge disabled
+    if (!dsg) xx |= 0x02;   // bit1 = discharge disabled
+    Serial.printf("[BMS] [fet] Set charge=%s discharge=%s (xx=0x%02X)\n",
+                  chg ? "ON" : "OFF", dsg ? "ON" : "OFF", xx);
+
+    // Checksum covers: cmd, len, 0x00, xx
+    uint8_t checksumBytes[4] = { 0xE1, 0x02, 0x00, xx };
+    uint16_t chk = calcChecksum(checksumBytes, 4);
+
     uint8_t frame[9] = {
-        0xDD, 0x5A, CMD_FET, 0x02, 0x00, mode,
+        0xDD, 0x5A, 0xE1, 0x02,
+        0x00, xx,
         (uint8_t)(chk >> 8), (uint8_t)(chk & 0xFF),
         0x77
     };
-    s_chrWrite->writeValue(frame, sizeof(frame), false);
+    s_chrWrite->writeValue(frame, sizeof(frame), true);
 }
+
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -297,7 +306,7 @@ static void sendFetCmd(bool chg, bool dsg) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void parseBasicInfo(const uint8_t* buf, uint8_t len) {
-    if (len < 7)  return;
+    if (len < 7) return;
     if (buf[0] != 0xDD || buf[1] != 0x03 || buf[2] != 0x00) return;
 
     uint8_t dataLen = buf[3];
@@ -310,21 +319,25 @@ static void parseBasicInfo(const uint8_t* buf, uint8_t len) {
     const uint8_t* d = buf + 4;
     BmsBasicInfo& b  = s_data.basic;
 
-    b.totalVoltage_V     = (uint16_t)(d[0] << 8 | d[1]) * 0.01f;
+    b.totalVoltage_V     = (uint16_t)(d[0] << 8 | d[1]) * 0.01f;   // unit: 10mV
     int16_t rawCurrent   = (int16_t)(d[2] << 8 | d[3]);
-    b.current_A          = rawCurrent * 0.01f;
-    b.remainCapacity_Ah  = (uint16_t)(d[4] << 8 | d[5]) * 0.01f;
-    b.nominalCapacity_Ah = (uint16_t)(d[6] << 8 | d[7]) * 0.01f;
+    b.current_A          = rawCurrent * 0.01f;                       // unit: 10mA
+    b.remainCapacity_Ah  = (uint16_t)(d[4] << 8 | d[5]) * 0.01f;   // unit: 10mAh
+    b.nominalCapacity_Ah = (uint16_t)(d[6] << 8 | d[7]) * 0.01f;   // unit: 10mAh
     b.cycleCount         = (uint16_t)(d[8] << 8 | d[9]);
-    b.protectionStatus   = (uint16_t)(d[20] << 8 | d[21]);
-    b.stateOfCharge_pct  = d[23];
-    b.fetStatus          = d[24];
-    b.numCells           = d[25];
-    b.numNTC             = d[26];
+    // d[10..11] = production date   (skip)
+    // d[12..13] = balance status low  (skip)
+    // d[14..15] = balance status high (skip)
+    b.protectionStatus   = (uint16_t)(d[16] << 8 | d[17]);          // ← was d[20]
+    // d[18]    = software version   (skip)
+    b.stateOfCharge_pct  = d[19];                                    // ← was d[23]
+    b.fetStatus          = d[20];                                    // ← was d[24]
+    b.numCells           = d[21];                                    // ← was d[25]
+    b.numNTC             = d[22];                                    // ← was d[26]
 
     uint8_t ntc = (b.numNTC > 8) ? 8 : b.numNTC;
     for (uint8_t i = 0; i < ntc; i++) {
-        uint8_t off = 27 + i * 2;
+        uint8_t off = 23 + i * 2;                                    // ← was 27
         if (off + 1 >= dataLen) break;
         uint16_t raw = (uint16_t)(d[off] << 8 | d[off + 1]);
         b.temperature_C[i] = raw * 0.1f - 273.15f;
@@ -336,10 +349,10 @@ static void parseBasicInfo(const uint8_t* buf, uint8_t len) {
                   b.totalVoltage_V, b.current_A, b.stateOfCharge_pct,
                   b.remainCapacity_Ah, b.cycleCount,
                   b.fetStatus, b.protectionStatus, b.numNTC);
-    for (uint8_t i = 0; i < ntc; i++) {
+    for (uint8_t i = 0; i < ntc; i++)
         Serial.printf("[BMS] [rx]   T%u: %.1f °C\n", i, b.temperature_C[i]);
-    }
 }
+
 
 static void parseCellVoltages(const uint8_t* buf, uint8_t len) {
     if (len < 7) return;
@@ -410,8 +423,11 @@ static void handleNotification(const uint8_t* data, size_t len) {
     if (s_rxLen < 4) { s_rxLen = 0; return; }
 
     uint8_t cmd = s_rxBuf[1];
-    if      (cmd == CMD_BASIC) { parseBasicInfo(s_rxBuf, s_rxLen);   s_requestCells = true; }
-    else if (cmd == CMD_CELLS)   parseCellVoltages(s_rxBuf, s_rxLen);
+    if (cmd == CMD_BASIC) {
+        parseBasicInfo(s_rxBuf, s_rxLen);
+        s_basicReceivedMs = millis();    // start the 300ms delay
+        s_requestCells    = true;
+    } else if (cmd == CMD_CELLS)   parseCellVoltages(s_rxBuf, s_rxLen);
     else    Serial.printf("[BMS] [rx] Unknown cmd 0x%02X – frame ignored\n", cmd);
 
     s_rxLen = 0;
@@ -454,9 +470,9 @@ void bmsTask() {
                 break;
             }
             // CMD_CELLS request deferred from notify callback – send now from loop() context
-            if (s_requestCells) {
+            if (s_requestCells && (millis() - s_basicReceivedMs >= 300)) {
                 s_requestCells = false;
-                Serial.println("[BMS] [poll] Requesting cell voltages (deferred)");
+                Serial.println("[BMS] [poll] Requesting cell voltages (deferred 300ms)");
                 sendReadCmd(CMD_CELLS);
             }
             if ((millis() - s_lastPollMs) >= s_pollMs) {
@@ -500,8 +516,8 @@ uint16_t bmsGetCellVoltage(uint8_t idx) {
 
 bool bmsIsCharging()     { return s_data.basic.valid && s_data.basic.current_A > 0.0f; }
 bool bmsIsDischarging()  { return s_data.basic.valid && s_data.basic.current_A < 0.0f; }
-bool bmsChargeFetOn()    { return s_data.basic.valid && (s_data.basic.fetStatus & 0x02); }
-bool bmsdischargeFetOn() { return s_data.basic.valid && (s_data.basic.fetStatus & 0x01); }
+bool bmsChargeFetOn()    { return s_data.basic.valid && (s_data.basic.fetStatus & 0x01); }
+bool bmsdischargeFetOn() { return s_data.basic.valid && (s_data.basic.fetStatus & 0x02); }
 
 
 // ─── FET control ─────────────────────────────────────────────────────────────
