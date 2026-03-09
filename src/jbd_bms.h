@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+
 // ─── Public data structs ──────────────────────────────────────────────────────
 
 struct BmsBasicInfo {
