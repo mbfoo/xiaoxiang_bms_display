@@ -14,11 +14,12 @@ void setup() {
     Serial.begin(115200);
     Serial.println("[MAIN] Booting...");
 
-    displayInit();    // show splash screen early
     
     // Config must be loaded before any module that depends on it
     configInit();
     configPrint();
+    
+    displayInit();    // show splash screen early
 
     watchdogInit();   // start HW watchdog early so hangs during init are caught
 

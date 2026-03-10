@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 #define CONFIG_MAGIC   0xBEEF
-#define CONFIG_VERSION 4          // bump this whenever the struct layout changes
+#define CONFIG_VERSION 6   // bumped: AP mode fields added
 
 struct __attribute__((packed)) ConfigData {
     uint16_t magic;
@@ -14,14 +14,15 @@ struct __attribute__((packed)) ConfigData {
     char     mqttTopic[64];
     uint8_t  maxChargeSoc;
     bool     socLimitEnabled;
+    bool     apEnabled;
+    char     apSsid[32];
+    char     apPassword[32];
 };
 
-// ─── Init / load / save ───────────────────────────────────────────────────────
 void configInit();
 void configSave();
 void configPrint();
 
-// ─── Getters ──────────────────────────────────────────────────────────────────
 const ConfigData& configGet();
 const char* configGetWifiSsid();
 const char* configGetWifiPassword();
@@ -30,8 +31,10 @@ const char* configGetMqttServer();
 const char* configGetMqttTopic();
 uint8_t     configGetMaxChargeSoc();
 bool        configGetSocLimitEnabled();
+bool        configGetApEnabled();
+const char* configGetApSsid();
+const char* configGetApPassword();
 
-// ─── Setters ──────────────────────────────────────────────────────────────────
 void configSetWifiSsid       (const char* v);
 void configSetWifiPassword   (const char* v);
 void configSetBmsDeviceName  (const char* v);
@@ -39,3 +42,6 @@ void configSetMqttServer     (const char* v);
 void configSetMqttTopic      (const char* v);
 void configSetMaxChargeSoc   (uint8_t v);
 void configSetSocLimitEnabled(bool v);
+void configSetApEnabled      (bool v);
+void configSetApSsid         (const char* v);
+void configSetApPassword     (const char* v);

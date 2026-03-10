@@ -11,8 +11,14 @@
 #define LV_TICK_CUSTOM     0
 
 // Memory
-#define LV_MEM_CUSTOM      0
-#define LV_MEM_SIZE        (24U * 1024U)
+// #define LV_MEM_CUSTOM      0
+// #define LV_MEM_SIZE        (24U * 1024U)
+
+#define LV_MEM_CUSTOM      1
+#define LV_MEM_CUSTOM_INCLUDE  <stdlib.h>
+#define LV_MEM_CUSTOM_ALLOC    malloc
+#define LV_MEM_CUSTOM_FREE     free
+#define LV_MEM_CUSTOM_REALLOC  realloc
 
 // Fonts – enable every size used in the YAML
 #define LV_FONT_MONTSERRAT_12   1

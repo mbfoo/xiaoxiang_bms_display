@@ -100,6 +100,14 @@ static lv_obj_t* s_swCharge     = nullptr;
 static lv_obj_t* s_swDischarge  = nullptr;
 static lv_obj_t* s_sliderBl     = nullptr;
 
+// SET tab
+static lv_obj_t* s_swAp         = nullptr;
+// INFO tab
+static lv_obj_t* s_infoWifiMode = nullptr;
+static lv_obj_t* s_infoApSsid   = nullptr;
+static lv_obj_t* s_infoApIp     = nullptr;
+
+
 // ─────────────────────────────────────────────────────────────────────────────
 // LVGL driver callbacks  (identical to original)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -139,6 +147,15 @@ static void cbDischargeSwitch(lv_event_t* e) {
 static void cbBacklightSlider(lv_event_t* e) {
     lcdSetBacklight((uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)));
 }
+
+static void cbApSwitch(lv_event_t* e) {
+    bool on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
+    configSetApEnabled(on);
+    configSave();
+    wifiApplyConfig();
+    s_forceRefresh = true;
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // UI helpers  (same API as original)
@@ -432,6 +449,9 @@ static void buildUi() {
     makeListRow(tabInfo, 220, "BMS Name",   &s_infoBmsName);
     makeListRow(tabInfo, 264, "Publishes",  &s_infoPub);
     makeListRow(tabInfo, 308, "SOC Limit",  &s_infoSocLim);
+    makeListRow(tabInfo, 352, "WiFi Mode",  &s_infoWifiMode);
+    makeListRow(tabInfo, 396, "AP SSID",    &s_infoApSsid);
+    makeListRow(tabInfo, 440, "AP IP",      &s_infoApIp);
 
     // ══════════════════════════════════════════════════════════════════════
     // Tab 3 – SET   (single-column scrollable list, 4 rows × 44 px = 176 px)
@@ -469,7 +489,7 @@ static void buildUi() {
     lv_obj_t* row3 = makeSettingsRow(tabSet, 132, 44, "Backlight");
     s_sliderBl = lv_slider_create(row3);
     lv_obj_set_pos(s_sliderBl, 116, 12);
-    lv_obj_set_size(s_sliderBl, 196, 20);          // right edge 312 ✓
+    lv_obj_set_size(s_sliderBl, 170, 20);          // right edge 312 ✓
     lv_slider_set_range(s_sliderBl, 10, 100);
     lv_slider_set_value(s_sliderBl, 100, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_sliderBl, C(COL_BORDER), LV_PART_MAIN);
@@ -478,6 +498,10 @@ static void buildUi() {
     lv_obj_set_style_border_color(s_sliderBl, C(COL_ACCENT), LV_PART_KNOB);
     lv_obj_set_style_border_width(s_sliderBl, 2, LV_PART_KNOB);
     lv_obj_add_event_cb(s_sliderBl, cbBacklightSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    // Row 4 – WiFi AP mode toggle
+    lv_obj_t* row4 = makeSettingsRow(tabSet, 176, 44, "WiFi AP mode");
+    s_swAp = makeSwitch(row4, 260, 9, cbApSwitch);
 }
 
 
@@ -695,6 +719,27 @@ static void updateInfoTab() {
     lv_label_set_text(s_infoSocLim, buf);
     lv_obj_set_style_text_color(s_infoSocLim,
         configGetSocLimitEnabled() ? C(COL_ACCENT) : C(COL_MUTED), LV_PART_MAIN);
+    
+    // WiFi mode
+    if (wifiIsAp()) {
+        lv_label_set_text(s_infoWifiMode, "AP");
+        lv_obj_set_style_text_color(s_infoWifiMode, C(COL_ORANGE), LV_PART_MAIN);
+    } else {
+        lv_label_set_text(s_infoWifiMode, "STA");
+        lv_obj_set_style_text_color(s_infoWifiMode,
+            wifiIsConnected() ? C(COL_GREEN) : C(COL_MUTED), LV_PART_MAIN);
+    }
+
+    // AP SSID
+    lv_label_set_text(s_infoApSsid, configGetApSsid());
+    lv_obj_set_style_text_color(s_infoApSsid,
+        configGetApEnabled() ? C(COL_ACCENT) : C(COL_MUTED), LV_PART_MAIN);
+
+    // AP IP
+    lv_label_set_text(s_infoApIp,
+        wifiIsAp() ? wifiGetApIp().c_str() : "--");
+    lv_obj_set_style_text_color(s_infoApIp,
+        wifiIsAp() ? C(COL_GREEN) : C(COL_MUTED), LV_PART_MAIN);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -722,6 +767,10 @@ static void updateSettingsTab() {
         if (kVals[i] == stored) { sel = i; break; }
     }
     lv_dropdown_set_selected(s_ddLimiterSoc, sel);
+
+    configGetApEnabled()
+        ? lv_obj_add_state(s_swAp, LV_STATE_CHECKED)
+        : lv_obj_clear_state(s_swAp, LV_STATE_CHECKED);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -735,29 +784,40 @@ void displayInit() {
 
     static lv_disp_drv_t dispDrv;
     lv_disp_drv_init(&dispDrv);
-    dispDrv.hor_res     = LCD_WIDTH;
-    dispDrv.ver_res     = LCD_HEIGHT;
-    dispDrv.flush_cb    = lvglFlush;
+    dispDrv.hor_res   = LCD_WIDTH;
+    dispDrv.ver_res   = LCD_HEIGHT;
+    dispDrv.flush_cb  = lvglFlush;
     dispDrv.full_refresh = 1;
-    dispDrv.draw_buf    = &s_drawBuf;
+    dispDrv.draw_buf  = &s_drawBuf;
     lv_disp_drv_register(&dispDrv);
 
     touchInit();
+
     static lv_indev_drv_t indevDrv;
     lv_indev_drv_init(&indevDrv);
     indevDrv.type    = LV_INDEV_TYPE_POINTER;
     indevDrv.read_cb = lvglTouchRead;
     lv_indev_drv_register(&indevDrv);
 
-    const esp_timer_create_args_t ta = { .callback = lvglTickCb, .name = "lvgl_tick" };
+    const esp_timer_create_args_t ta = {.callback = lvglTickCb, .name = "lvgltick"};
     esp_timer_handle_t t = nullptr;
-    esp_timer_create(&ta, &t);
+    esp_err_t err = esp_timer_create(&ta, &t);
+    if (err != ESP_OK || t == nullptr) {
+        Serial.printf("[DISP] esp_timer_create FAILED: %s\n", esp_err_to_name(err));
+        return;
+    }
     esp_timer_start_periodic(t, LVGL_TICK_PERIOD_MS * 1000);
 
+    Serial.printf("[DISP] Free heap before buildUi: %lu bytes\n",
+                  (unsigned long)ESP.getFreeHeap());
     buildUi();
+    Serial.printf("[DISP] Free heap after buildUi:  %lu bytes\n",
+                  (unsigned long)ESP.getFreeHeap());
+
     s_lastRefreshMs = millis();
-    Serial.println("[DISP] UI init OK – redesigned");
+    Serial.println("[DISP] UI init OK – dark theme");
 }
+
 
 void displayTask() {
     lv_timer_handler();

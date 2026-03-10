@@ -2,7 +2,7 @@
 #include "config.h"
 #include <EEPROM.h>
 
-#define EEPROM_SIZE  sizeof(ConfigData)
+#define EEPROM_SIZE sizeof(ConfigData)
 
 static ConfigData s_cfg;
 
@@ -10,35 +10,37 @@ static void applyDefaults() {
     memset(&s_cfg, 0, sizeof(s_cfg));
     s_cfg.magic   = CONFIG_MAGIC;
     s_cfg.version = CONFIG_VERSION;
-
-    strncpy(s_cfg.wifiSsid,      CONFIG_WIFI_SSID,        sizeof(s_cfg.wifiSsid)      - 1);
-    strncpy(s_cfg.wifiPassword,  CONFIG_WIFI_PASSWORD,    sizeof(s_cfg.wifiPassword)  - 1);
-    strncpy(s_cfg.bmsDeviceName, CONFIG_BMS_BLE_NAME,     sizeof(s_cfg.bmsDeviceName) - 1);
-    strncpy(s_cfg.mqttServer,    CONFIG_MQTT_SERVER,      sizeof(s_cfg.mqttServer)    - 1);
-    strncpy(s_cfg.mqttTopic,     CONFIG_MQTT_TOPIC,       sizeof(s_cfg.mqttTopic)     - 1);
+    strncpy(s_cfg.wifiSsid,      CONFIG_WIFI_SSID,    sizeof(s_cfg.wifiSsid)      - 1);
+    strncpy(s_cfg.wifiPassword,  CONFIG_WIFI_PASSWORD, sizeof(s_cfg.wifiPassword)  - 1);
+    strncpy(s_cfg.bmsDeviceName, CONFIG_BMS_BLE_NAME,  sizeof(s_cfg.bmsDeviceName) - 1);
+    strncpy(s_cfg.mqttServer,    CONFIG_MQTT_SERVER,   sizeof(s_cfg.mqttServer)    - 1);
+    strncpy(s_cfg.mqttTopic,     CONFIG_MQTT_TOPIC,    sizeof(s_cfg.mqttTopic)     - 1);
     s_cfg.maxChargeSoc    = CONFIG_MAX_CHARGE_SOC;
     s_cfg.socLimitEnabled = CONFIG_SOC_LIMIT_ENABLED;
-
+    // AP defaults
+    s_cfg.apEnabled = false;
+    strncpy(s_cfg.apSsid,     "bms-ap", sizeof(s_cfg.apSsid)     - 1);
+    strncpy(s_cfg.apPassword, "123456", sizeof(s_cfg.apPassword) - 1);
     Serial.println("[CFG] Defaults applied from config.h");
 }
 
-// ─── Init ─────────────────────────────────────────────────────────────────────
 void configInit() {
     EEPROM.begin(EEPROM_SIZE);
     EEPROM.get(0, s_cfg);
 
     if (s_cfg.magic != CONFIG_MAGIC || s_cfg.version != CONFIG_VERSION) {
         Serial.printf("[CFG] EEPROM invalid (magic=0x%04X ver=%d) – wiping\n",
-                      s_cfg.magic, s_cfg.version);
+            s_cfg.magic, s_cfg.version);
         applyDefaults();
         configSave();
     } else {
-        // Ensure all strings are null-terminated even if EEPROM is corrupted
         s_cfg.wifiSsid     [sizeof(s_cfg.wifiSsid)      - 1] = '\0';
         s_cfg.wifiPassword [sizeof(s_cfg.wifiPassword)  - 1] = '\0';
         s_cfg.bmsDeviceName[sizeof(s_cfg.bmsDeviceName) - 1] = '\0';
         s_cfg.mqttServer   [sizeof(s_cfg.mqttServer)    - 1] = '\0';
         s_cfg.mqttTopic    [sizeof(s_cfg.mqttTopic)     - 1] = '\0';
+        s_cfg.apSsid       [sizeof(s_cfg.apSsid)        - 1] = '\0';
+        s_cfg.apPassword   [sizeof(s_cfg.apPassword)    - 1] = '\0';
         Serial.println("[CFG] Loaded from EEPROM");
     }
 }
@@ -53,17 +55,18 @@ void configSave() {
 
 void configPrint() {
     Serial.println("\n======== CONFIG ========");
-    Serial.printf("  WiFi SSID     : %s\n",  s_cfg.wifiSsid);
-    Serial.printf("  WiFi Pass     : %s\n",  s_cfg.wifiPassword);
-    Serial.printf("  BMS Name      : %s\n",  s_cfg.bmsDeviceName);
-    Serial.printf("  MQTT Server   : %s\n",  s_cfg.mqttServer);
-    Serial.printf("  MQTT Topic    : %s\n",  s_cfg.mqttTopic);
-    Serial.printf("  Max SOC       : %d%%\n",s_cfg.maxChargeSoc);
-    Serial.printf("  SOC Limit     : %s\n",  s_cfg.socLimitEnabled ? "ON" : "OFF");
+    Serial.printf("  WiFi SSID  : %s\n",  s_cfg.wifiSsid);
+    Serial.printf("  WiFi Pass  : %s\n",  s_cfg.wifiPassword);
+    Serial.printf("  BMS Name   : %s\n",  s_cfg.bmsDeviceName);
+    Serial.printf("  MQTT Server: %s\n",  s_cfg.mqttServer);
+    Serial.printf("  MQTT Topic : %s\n",  s_cfg.mqttTopic);
+    Serial.printf("  Max SOC    : %d%%\n", s_cfg.maxChargeSoc);
+    Serial.printf("  SOC Limit  : %s\n",  s_cfg.socLimitEnabled ? "ON" : "OFF");
+    Serial.printf("  AP Enabled : %s\n",  s_cfg.apEnabled       ? "ON" : "OFF");
+    Serial.printf("  AP SSID    : %s\n",  s_cfg.apSsid);
     Serial.println("========================\n");
 }
 
-// ─── Getters ──────────────────────────────────────────────────────────────────
 const ConfigData& configGet()              { return s_cfg; }
 const char* configGetWifiSsid()            { return s_cfg.wifiSsid; }
 const char* configGetWifiPassword()        { return s_cfg.wifiPassword; }
@@ -72,27 +75,17 @@ const char* configGetMqttServer()          { return s_cfg.mqttServer; }
 const char* configGetMqttTopic()           { return s_cfg.mqttTopic; }
 uint8_t     configGetMaxChargeSoc()        { return s_cfg.maxChargeSoc; }
 bool        configGetSocLimitEnabled()     { return s_cfg.socLimitEnabled; }
+bool        configGetApEnabled()           { return s_cfg.apEnabled; }
+const char* configGetApSsid()              { return s_cfg.apSsid; }
+const char* configGetApPassword()          { return s_cfg.apPassword; }
 
-// ─── Setters ──────────────────────────────────────────────────────────────────
-void configSetWifiSsid(const char* v) {
-    strncpy(s_cfg.wifiSsid, v, sizeof(s_cfg.wifiSsid) - 1);
-    s_cfg.wifiSsid[sizeof(s_cfg.wifiSsid) - 1] = '\0';
-}
-void configSetWifiPassword(const char* v) {
-    strncpy(s_cfg.wifiPassword, v, sizeof(s_cfg.wifiPassword) - 1);
-    s_cfg.wifiPassword[sizeof(s_cfg.wifiPassword) - 1] = '\0';
-}
-void configSetBmsDeviceName(const char* v) {
-    strncpy(s_cfg.bmsDeviceName, v, sizeof(s_cfg.bmsDeviceName) - 1);
-    s_cfg.bmsDeviceName[sizeof(s_cfg.bmsDeviceName) - 1] = '\0';
-}
-void configSetMqttServer(const char* v) {
-    strncpy(s_cfg.mqttServer, v, sizeof(s_cfg.mqttServer) - 1);
-    s_cfg.mqttServer[sizeof(s_cfg.mqttServer) - 1] = '\0';
-}
-void configSetMqttTopic(const char* v) {
-    strncpy(s_cfg.mqttTopic, v, sizeof(s_cfg.mqttTopic) - 1);
-    s_cfg.mqttTopic[sizeof(s_cfg.mqttTopic) - 1] = '\0';
-}
-void configSetMaxChargeSoc(uint8_t v)    { s_cfg.maxChargeSoc    = v; }
-void configSetSocLimitEnabled(bool v)    { s_cfg.socLimitEnabled = v; }
+void configSetWifiSsid(const char* v)      { strncpy(s_cfg.wifiSsid,      v, sizeof(s_cfg.wifiSsid)      - 1); s_cfg.wifiSsid     [sizeof(s_cfg.wifiSsid)     -1] = '\0'; }
+void configSetWifiPassword(const char* v)  { strncpy(s_cfg.wifiPassword,  v, sizeof(s_cfg.wifiPassword)  - 1); s_cfg.wifiPassword [sizeof(s_cfg.wifiPassword) -1] = '\0'; }
+void configSetBmsDeviceName(const char* v) { strncpy(s_cfg.bmsDeviceName, v, sizeof(s_cfg.bmsDeviceName) - 1); s_cfg.bmsDeviceName[sizeof(s_cfg.bmsDeviceName)-1] = '\0'; }
+void configSetMqttServer(const char* v)    { strncpy(s_cfg.mqttServer,    v, sizeof(s_cfg.mqttServer)    - 1); s_cfg.mqttServer   [sizeof(s_cfg.mqttServer)   -1] = '\0'; }
+void configSetMqttTopic(const char* v)     { strncpy(s_cfg.mqttTopic,     v, sizeof(s_cfg.mqttTopic)     - 1); s_cfg.mqttTopic    [sizeof(s_cfg.mqttTopic)    -1] = '\0'; }
+void configSetMaxChargeSoc(uint8_t v)      { s_cfg.maxChargeSoc    = v; }
+void configSetSocLimitEnabled(bool v)      { s_cfg.socLimitEnabled = v; }
+void configSetApEnabled(bool v)            { s_cfg.apEnabled       = v; }
+void configSetApSsid(const char* v)        { strncpy(s_cfg.apSsid,     v, sizeof(s_cfg.apSsid)     - 1); s_cfg.apSsid    [sizeof(s_cfg.apSsid)    -1] = '\0'; }
+void configSetApPassword(const char* v)    { strncpy(s_cfg.apPassword, v, sizeof(s_cfg.apPassword) - 1); s_cfg.apPassword[sizeof(s_cfg.apPassword)-1] = '\0'; }

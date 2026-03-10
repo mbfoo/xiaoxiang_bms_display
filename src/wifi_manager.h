@@ -1,44 +1,44 @@
 #pragma once
 #include <Arduino.h>
 
-// ─── Timing ───────────────────────────────────────────────────────────────────
+// Timing
 #ifndef WIFI_CONNECT_TIMEOUT_MS
-  #define WIFI_CONNECT_TIMEOUT_MS   15000   // give up and retry after 15 s
+#define WIFI_CONNECT_TIMEOUT_MS  15000
 #endif
 #ifndef WIFI_RETRY_INTERVAL_MS
-  #define WIFI_RETRY_INTERVAL_MS    10000   // wait before next attempt
+#define WIFI_RETRY_INTERVAL_MS   10000
 #endif
 #ifndef WIFI_MONITOR_INTERVAL_MS
-  #define WIFI_MONITOR_INTERVAL_MS   5000   // check link health every 5 s
+#define WIFI_MONITOR_INTERVAL_MS  5000
 #endif
 
-// ─── State ────────────────────────────────────────────────────────────────────
 enum class WifiState {
     IDLE,
     CONNECTING,
     CONNECTED,
-    WAITING_RETRY,    // connection failed, cooling down before next attempt
+    WAITING_RETRY,
+    AP          // soft-AP mode active, STA disabled
 };
 
-// ─── Init / task ──────────────────────────────────────────────────────────────
-
-/** Call once from setup(). */
+// Init / task
 void wifiInit();
-
-/** Call every loop(). Non-blocking. */
 void wifiTask();
 
-// ─── API ──────────────────────────────────────────────────────────────────────
+// Re-apply config at runtime (call after saving AP/STA settings)
+void wifiApplyConfig();
 
-WifiState   wifiGetState();
-bool        wifiIsConnected();
-String      wifiGetIp();
-String      wifiGetSsid();
-int8_t      wifiGetRssi();          // dBm; 0 when not connected
-uint32_t    wifiGetUptime();        // seconds connected; 0 when not connected
+// STA API
+WifiState wifiGetState();
+bool      wifiIsConnected();   // true only when STA is connected
+String    wifiGetIp();
+String    wifiGetSsid();
+int8_t    wifiGetRssi();       // dBm, 0 when not connected
+uint32_t  wifiGetUptime();     // seconds connected, 0 when not connected
+void      wifiReconnect();     // force immediate STA reconnect
 
-/** Force an immediate reconnect (e.g. after config change). */
-void        wifiReconnect();
+// AP API
+bool      wifiIsAp();          // true when in AP mode
+String    wifiGetApIp();       // AP IP (192.168.4.1 typically)
 
-/** Print current status to Serial. */
-void        wifiPrint();
+// Debug
+void wifiPrint();

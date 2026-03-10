@@ -46,6 +46,7 @@ static const char* wifiStateStr() {
         case WifiState::CONNECTING:    return "Connecting";
         case WifiState::CONNECTED:     return "Connected";
         case WifiState::WAITING_RETRY: return "Waiting to retry";
+        case WifiState::AP:            return "AP";   // ← add this
         default:                       return "Unknown";
     }
 }
@@ -120,6 +121,10 @@ static void handleApiData() {
     jWifi["ssid"]      = wifiGetSsid();
     jWifi["rssi"]      = wifiGetRssi();
     jWifi["uptime"]    = wifiGetUptime();
+    jWifi["apEnabled"] = configGetApEnabled();
+    jWifi["apSsid"]    = configGetApSsid();
+    jWifi["apIp"]      = wifiIsAp() ? wifiGetApIp() : String("--");
+    jWifi["mode"]      = wifiIsAp() ? "AP" : "STA";
 
     // ── MCU ───────────────────────────────────────────────────────────────────
     JsonObject jMcu    = doc.createNestedObject("mcu");
@@ -230,8 +235,21 @@ static void handleConfigGet() {
     page += F("'><div class='row'>"
               "<input type='checkbox' name='socLimitEnabled' id='socLim'");
     if (c.socLimitEnabled) page += F(" checked");
-    page += F("><label for='socLim'>Enable SOC charge limit</label></div>"
-              "<button type='submit'>Save to EEPROM</button>"
+    page += F("><label for='socLim'>Enable SOC charge limit</label></div>");
+    
+    page += F("<hr style='border-color:#334155;margin:18px 0'>");
+    page += F("<label>WiFi AP mode</label>");
+    page += F("<div class='row'><input type='checkbox' name='apEnabled' id='apEn'");
+    if (c.apEnabled) page += F(" checked");
+    page += F("><label for='apEn'>Enable soft-AP (disables STA)</label></div>");
+    page += F("<label>AP SSID</label><input type='text' name='apSsid' maxlength='31' value='");
+    page += String(c.apSsid);
+    page += F("'>");
+    page += F("<label>AP Password</label><input type='password' name='apPassword' maxlength='31' value='");
+    page += String(c.apPassword);
+    page += F("'>");
+
+    page += F("<button type='submit'>Save to EEPROM</button>"
               "</form>"
               "<script>"
               "document.getElementById('cfg').addEventListener('submit', async e => {"
@@ -241,6 +259,8 @@ static void handleConfigGet() {
               "  ['wifiSsid','wifiPassword','bmsDeviceName','mqttServer','mqttTopic','maxChargeSoc']"
               "    .forEach(k => body.append(k, fd.get(k) || ''));"
               "  body.append('socLimitEnabled', document.getElementById('socLim').checked ? '1' : '0');"
+              "  body.append('apEnabled',  document.getElementById('apEn').checked ? '1' : '0');"
+              "  ['apSsid','apPassword'].forEach(k => body.append(k, fd.get(k) || ''));"
               "  const r = await fetch('/config/save', {method:'POST',"
               "    headers:{'Content-Type':'application/x-www-form-urlencoded'},"
               "    body: body.toString()});"
@@ -275,11 +295,15 @@ static void handleConfigSave() {
         configSetMaxChargeSoc((uint8_t)soc.toInt());
 
     configSetSocLimitEnabled(arg("socLimitEnabled") == "1");
+    configSetApEnabled(arg("apEnabled") == "1");
+    configSetApSsid(arg("apSsid").c_str());
+    configSetApPassword(arg("apPassword").c_str());
     configSave();
     socLimiterApplyConfig();
-
-    Serial.println("[WEB] Config saved via web UI");
+    wifiApplyConfig();   // apply new WiFi mode immediately
     s_server.send(200, "text/plain", "OK");
+    
+    Serial.println("[WEB] Config saved via web UI");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
