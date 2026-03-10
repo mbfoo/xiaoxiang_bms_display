@@ -149,7 +149,7 @@ static void startScan() {
     s_scanStartMs     = millis();
 
     NimBLEScan* scan = NimBLEDevice::getScan();
-    scan->setScanCallbacks(&s_scanCB, true);
+    scan->setScanCallbacks(&s_scanCB, false);
     scan->setActiveScan(true);
     scan->setInterval(100);
     scan->setWindow(80);
