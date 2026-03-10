@@ -55,7 +55,7 @@ static bool               s_forceRefresh  = false;
 #define COL_CARD    0x1E293B
 #define COL_BORDER  0x334155
 #define COL_TEXT    0xF1F5F9
-#define COL_MUTED   0x64748B
+#define COL_MUTED   0x94A3B8
 #define COL_ACCENT  0x38BDF8
 #define COL_GREEN   0x22C55E
 #define COL_ORANGE  0xF59E0B
@@ -71,8 +71,7 @@ static lv_obj_t* s_lblTimeValue  = nullptr;
 // status strip
 static lv_obj_t* s_dotBms        = nullptr;
 static lv_obj_t* s_lblBmsStrip   = nullptr;
-static lv_obj_t* s_lblWifiStrip  = nullptr;
-static lv_obj_t* s_lblMqttStrip  = nullptr;
+
 
 // ─── Widget handles ── PACK ───────────────────────────────────────────────────
 static lv_obj_t* s_pkVoltage  = nullptr;
@@ -100,7 +99,6 @@ static lv_obj_t* s_ddLimiterSoc = nullptr;
 static lv_obj_t* s_swCharge     = nullptr;
 static lv_obj_t* s_swDischarge  = nullptr;
 static lv_obj_t* s_sliderBl     = nullptr;
-static lv_obj_t* s_lblBlVal     = nullptr;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LVGL driver callbacks  (identical to original)
@@ -139,10 +137,7 @@ static void cbDischargeSwitch(lv_event_t* e) {
 }
 
 static void cbBacklightSlider(lv_event_t* e) {
-    uint8_t v = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e));
-    lcdSetBacklight(v);
-    char buf[8]; snprintf(buf, sizeof(buf), "%u%%", v);
-    lv_label_set_text(s_lblBlVal, buf);
+    lcdSetBacklight((uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -187,12 +182,14 @@ static lv_obj_t* makeInfoCell(lv_obj_t* parent,
     return keyLbl;
 }
 
+// ── makeSettingsRow: solid bg (fixes glyph blending) ─────────────────────────
 static lv_obj_t* makeSettingsRow(lv_obj_t* parent, lv_coord_t y,
                                  lv_coord_t h, const char* label) {
     lv_obj_t* row = lv_obj_create(parent);
     lv_obj_set_pos(row, 0, y);
     lv_obj_set_size(row, 320, h);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(row, C(COL_BG), LV_PART_MAIN);   // solid, not transparent
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
     lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN);
     lv_obj_set_style_border_color(row, C(COL_BORDER), LV_PART_MAIN);
@@ -201,10 +198,44 @@ static lv_obj_t* makeSettingsRow(lv_obj_t* parent, lv_coord_t y,
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t* lbl = lv_label_create(row);
-    lv_obj_set_pos(lbl, 8, (h - 20) / 2);
+    lv_obj_set_pos(lbl, 12, (h - 20) / 2);
     lv_label_set_text(lbl, label);
     lv_obj_set_style_text_color(lbl, C(COL_TEXT), LV_PART_MAIN);
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_16, LV_PART_MAIN);
+    return row;
+}
+
+
+// ── makeListRow: full-width single-column row, large value font ───────────────
+static lv_obj_t* makeListRow(lv_obj_t* parent, lv_coord_t y,
+                              const char* key, lv_obj_t** outVal) {
+    lv_obj_t* row = lv_obj_create(parent);
+    lv_obj_set_pos(row, 0, y);
+    lv_obj_set_size(row, 320, 44);
+    lv_obj_set_style_bg_color(row, C(COL_BG), LV_PART_MAIN);   // solid bg → correct glyph blending
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN);
+    lv_obj_set_style_border_color(row, C(COL_BORDER), LV_PART_MAIN);
+    lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* keyLbl = lv_label_create(row);
+    lv_obj_set_pos(keyLbl, 12, 4);
+    lv_label_set_text(keyLbl, key);
+    lv_obj_set_style_text_color(keyLbl, C(COL_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_font(keyLbl, &lv_font_montserrat_12, LV_PART_MAIN);
+
+    lv_obj_t* valLbl = lv_label_create(row);
+    lv_obj_set_pos(valLbl, 12, 20);
+    lv_obj_set_size(valLbl, 296, 22);
+    lv_label_set_text(valLbl, "--");
+    lv_label_set_long_mode(valLbl, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_color(valLbl, C(COL_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_text_font(valLbl, &lv_font_montserrat_20, LV_PART_MAIN);
+
+    *outVal = valLbl;
     return row;
 }
 
@@ -232,13 +263,16 @@ static lv_obj_t* makeSwitch(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_style_pad_row((t), 0, LV_PART_MAIN); \
     lv_obj_set_style_pad_column((t), 0, LV_PART_MAIN)
 
+#define ZERO_TAB_PAD(t) \
+    lv_obj_set_style_pad_all((t), 0, LV_PART_MAIN); \
+    lv_obj_set_style_pad_row((t), 0, LV_PART_MAIN); \
+    lv_obj_set_style_pad_column((t), 0, LV_PART_MAIN)
+
 static void buildUi() {
-    // ── Screen ────────────────────────────────────────────────────────────
     lv_obj_t* scr = lv_scr_act();
     lv_obj_set_style_bg_color(scr, C(COL_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
 
-    // ── Tabview  (28 px header → 144 px content) ─────────────────────────
     lv_obj_t* tv = lv_tabview_create(scr, LV_DIR_TOP, 28);
     lv_obj_set_size(tv, LCD_WIDTH, LCD_HEIGHT);
     lv_obj_set_pos(tv, 0, 0);
@@ -261,14 +295,15 @@ static void buildUi() {
         (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
 
     // ══════════════════════════════════════════════════════════════════════
-    // Tab 0 – MAIN  (no scroll — fixed 144 px layout)
+    // Tab 0 – MAIN  (no scroll, fixed 144 px)
     // ══════════════════════════════════════════════════════════════════════
     lv_obj_t* tabMain = lv_tabview_add_tab(tv, "MAIN");
     lv_obj_set_style_bg_color(tabMain, C(COL_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(tabMain, LV_OPA_COVER, LV_PART_MAIN);
     ZERO_TAB_PAD(tabMain);
-    lv_obj_clear_flag(tabMain, LV_OBJ_FLAG_SCROLLABLE);  // no scroll on main
+    lv_obj_clear_flag(tabMain, LV_OBJ_FLAG_SCROLLABLE);
 
-    // SOC arc – 130×130, left side, y=7 centres it in 144 px
+    // SOC arc – 130×130, left side
     s_arcSoc = lv_arc_create(tabMain);
     lv_obj_set_size(s_arcSoc, 130, 130);
     lv_obj_set_pos(s_arcSoc, 4, 7);
@@ -284,6 +319,7 @@ static void buildUi() {
     lv_obj_set_style_arc_color(s_arcSoc, C(COL_GREEN), LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(s_arcSoc, 10, LV_PART_INDICATOR);
 
+    // SOC label – parented to tabMain (solid COL_BG) → correct glyph blending
     s_lblSocVal = lv_label_create(tabMain);
     lv_label_set_text(s_lblSocVal, "--%");
     lv_obj_set_style_text_font(s_lblSocVal, &lv_font_montserrat_36, LV_PART_MAIN);
@@ -296,7 +332,7 @@ static void buildUi() {
     lv_obj_set_style_text_color(lblSocSub, C(COL_MUTED), LV_PART_MAIN);
     lv_obj_align_to(lblSocSub, s_arcSoc, LV_ALIGN_CENTER, 0, 24);
 
-    // Vertical divider between arc and right panel
+    // Vertical divider
     static lv_point_t divPts[] = {{0, 4}, {0, 136}};
     lv_obj_t* div = lv_line_create(tabMain);
     lv_line_set_points(div, divPts, 2);
@@ -320,6 +356,7 @@ static void buildUi() {
     lv_obj_set_style_text_font(s_lblCurrentDir, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblCurrentDir, C(COL_MUTED), LV_PART_MAIN);
 
+    // Separator + time remaining
     static lv_point_t sepPts[] = {{0, 0}, {160, 0}};
     lv_obj_t* sep = lv_line_create(tabMain);
     lv_line_set_points(sep, sepPts, 2);
@@ -341,10 +378,10 @@ static void buildUi() {
     lv_obj_set_style_text_font(s_lblTimeValue, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblTimeValue, C(COL_TEXT), LV_PART_MAIN);
 
-    // Status strip at bottom
+    // BMS-only status indicator (bottom-right, no WiFi/MQTT)
     s_dotBms = lv_obj_create(tabMain);
     lv_obj_set_size(s_dotBms, 8, 8);
-    lv_obj_set_pos(s_dotBms, 4, 132);
+    lv_obj_set_pos(s_dotBms, 150, 134);
     lv_obj_set_style_radius(s_dotBms, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_border_width(s_dotBms, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_dotBms, C(COL_BORDER), LV_PART_MAIN);
@@ -352,130 +389,87 @@ static void buildUi() {
     lv_obj_clear_flag(s_dotBms, LV_OBJ_FLAG_SCROLLABLE);
 
     s_lblBmsStrip = lv_label_create(tabMain);
-    lv_obj_set_pos(s_lblBmsStrip, 16, 130);
-    lv_obj_set_size(s_lblBmsStrip, 96, 14);
+    lv_obj_set_pos(s_lblBmsStrip, 162, 131);
+    lv_obj_set_size(s_lblBmsStrip, 154, 14);
     lv_label_set_text(s_lblBmsStrip, "BMS --");
     lv_obj_set_style_text_font(s_lblBmsStrip, &lv_font_montserrat_12, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblBmsStrip, C(COL_MUTED), LV_PART_MAIN);
 
-    s_lblWifiStrip = lv_label_create(tabMain);
-    lv_obj_set_pos(s_lblWifiStrip, 116, 130);
-    lv_obj_set_size(s_lblWifiStrip, 96, 14);
-    lv_label_set_text(s_lblWifiStrip, "WiFi --");
-    lv_obj_set_style_text_font(s_lblWifiStrip, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_lblWifiStrip, C(COL_MUTED), LV_PART_MAIN);
-
-    s_lblMqttStrip = lv_label_create(tabMain);
-    lv_obj_set_pos(s_lblMqttStrip, 222, 130);
-    lv_obj_set_size(s_lblMqttStrip, 94, 14);
-    lv_label_set_text(s_lblMqttStrip, "MQTT --");
-    lv_obj_set_style_text_font(s_lblMqttStrip, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_lblMqttStrip, C(COL_MUTED), LV_PART_MAIN);
-
     // ══════════════════════════════════════════════════════════════════════
-    // Tab 1 – PACK   (scrollable vertically)
+    // Tab 1 – PACK  (single-column scrollable list, 8 rows × 44 px = 352 px)
     // ══════════════════════════════════════════════════════════════════════
     lv_obj_t* tabPack = lv_tabview_add_tab(tv, "PACK");
     lv_obj_set_style_bg_color(tabPack, C(COL_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(tabPack, LV_OPA_COVER, LV_PART_MAIN);
     ZERO_TAB_PAD(tabPack);
     lv_obj_add_flag(tabPack, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(tabPack, LV_DIR_VER);
 
-    // vertical centre divider
-    static lv_point_t pkDivPts[] = {{0, 0}, {0, 144}};
-    lv_obj_t* pkDiv = lv_line_create(tabPack);
-    lv_line_set_points(pkDiv, pkDivPts, 2);
-    lv_obj_set_pos(pkDiv, 159, 0);
-    lv_obj_set_style_line_color(pkDiv, C(COL_BORDER), LV_PART_MAIN);
-    lv_obj_set_style_line_width(pkDiv, 1, LV_PART_MAIN);
-
-    static lv_point_t pkHPts[3][2] = {
-        {{0,0},{320,0}}, {{0,0},{320,0}}, {{0,0},{320,0}}
-    };
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_t* hl = lv_line_create(tabPack);
-        lv_line_set_points(hl, pkHPts[i], 2);
-        lv_obj_set_pos(hl, 0, 36 * (i + 1));
-        lv_obj_set_style_line_color(hl, C(COL_BORDER), LV_PART_MAIN);
-        lv_obj_set_style_line_width(hl, 1, LV_PART_MAIN);
-    }
-
-    makeInfoCell(tabPack,   6,  4, 148, "Voltage",  &s_pkVoltage);
-    makeInfoCell(tabPack, 166,  4, 148, "Power",    &s_pkPower);
-    makeInfoCell(tabPack,   6, 40, 148, "Remain",   &s_pkRemain);
-    makeInfoCell(tabPack, 166, 40, 148, "Temp",     &s_pkTemp);
-    makeInfoCell(tabPack,   6, 76, 148, "Cells",    &s_pkCells);
-    makeInfoCell(tabPack, 166, 76, 148, "Cycles",   &s_pkCycles);
-    makeInfoCell(tabPack,   6,112, 148, "FETs",     &s_pkFets);
-    makeInfoCell(tabPack, 166,112, 148, "Limiter",  &s_pkLimiter);
+    makeListRow(tabPack,   0, "Voltage",     &s_pkVoltage);
+    makeListRow(tabPack,  44, "Power",       &s_pkPower);
+    makeListRow(tabPack,  88, "Remaining",   &s_pkRemain);
+    makeListRow(tabPack, 132, "Temperature", &s_pkTemp);
+    makeListRow(tabPack, 176, "Cells",       &s_pkCells);
+    makeListRow(tabPack, 220, "Cycles",      &s_pkCycles);
+    makeListRow(tabPack, 264, "FETs",        &s_pkFets);
+    makeListRow(tabPack, 308, "SOC Limiter", &s_pkLimiter);
 
     // ══════════════════════════════════════════════════════════════════════
-    // Tab 2 – INFO   (scrollable vertically)
+    // Tab 2 – INFO  (single-column scrollable list, 8 rows × 44 px = 352 px)
     // ══════════════════════════════════════════════════════════════════════
     lv_obj_t* tabInfo = lv_tabview_add_tab(tv, "INFO");
     lv_obj_set_style_bg_color(tabInfo, C(COL_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(tabInfo, LV_OPA_COVER, LV_PART_MAIN);
     ZERO_TAB_PAD(tabInfo);
     lv_obj_add_flag(tabInfo, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(tabInfo, LV_DIR_VER);
 
-    static lv_point_t infoDivPts[] = {{0, 0}, {0, 144}};
-    lv_obj_t* infoDiv = lv_line_create(tabInfo);
-    lv_line_set_points(infoDiv, infoDivPts, 2);
-    lv_obj_set_pos(infoDiv, 159, 0);
-    lv_obj_set_style_line_color(infoDiv, C(COL_BORDER), LV_PART_MAIN);
-    lv_obj_set_style_line_width(infoDiv, 1, LV_PART_MAIN);
-
-    static lv_point_t infoHPts[3][2] = {
-        {{0,0},{320,0}}, {{0,0},{320,0}}, {{0,0},{320,0}}
-    };
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_t* hl = lv_line_create(tabInfo);
-        lv_line_set_points(hl, infoHPts[i], 2);
-        lv_obj_set_pos(hl, 0, 36 * (i + 1));
-        lv_obj_set_style_line_color(hl, C(COL_BORDER), LV_PART_MAIN);
-        lv_obj_set_style_line_width(hl, 1, LV_PART_MAIN);
-    }
-
-    makeInfoCell(tabInfo,   6,  4, 148, "IP Address", &s_infoIp);
-    makeInfoCell(tabInfo, 166,  4, 148, "WiFi",       &s_infoWifi);
-    makeInfoCell(tabInfo,   6, 40, 148, "MQTT",       &s_infoMqtt);
-    makeInfoCell(tabInfo, 166, 40, 148, "Uptime",     &s_infoUptime);
-    makeInfoCell(tabInfo,   6, 76, 148, "BMS",        &s_infoBms);
-    makeInfoCell(tabInfo, 166, 76, 148, "BMS Name",   &s_infoBmsName);
-    makeInfoCell(tabInfo,   6,112, 148, "Publishes",  &s_infoPub);
-    makeInfoCell(tabInfo, 166,112, 148, "SOC Limit",  &s_infoSocLim);
+    makeListRow(tabInfo,   0, "IP Address", &s_infoIp);
+    makeListRow(tabInfo,  44, "WiFi",       &s_infoWifi);
+    makeListRow(tabInfo,  88, "MQTT",       &s_infoMqtt);
+    makeListRow(tabInfo, 132, "Uptime",     &s_infoUptime);
+    makeListRow(tabInfo, 176, "BMS",        &s_infoBms);
+    makeListRow(tabInfo, 220, "BMS Name",   &s_infoBmsName);
+    makeListRow(tabInfo, 264, "Publishes",  &s_infoPub);
+    makeListRow(tabInfo, 308, "SOC Limit",  &s_infoSocLim);
 
     // ══════════════════════════════════════════════════════════════════════
-    // Tab 3 – SET   (scrollable vertically)
+    // Tab 3 – SET   (single-column scrollable list, 4 rows × 44 px = 176 px)
     // ══════════════════════════════════════════════════════════════════════
     lv_obj_t* tabSet = lv_tabview_add_tab(tv, "SET");
     lv_obj_set_style_bg_color(tabSet, C(COL_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(tabSet, LV_OPA_COVER, LV_PART_MAIN);
     ZERO_TAB_PAD(tabSet);
     lv_obj_add_flag(tabSet, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(tabSet, LV_DIR_VER);
 
-    lv_obj_t* row0 = makeSettingsRow(tabSet, 0, 36, "SOC Limiter");
-    s_swLimiter = makeSwitch(row0, 168, 5, cbLimiterSwitch);
+    // Row 0 – SOC limiter toggle + target dropdown
+    lv_obj_t* row0 = makeSettingsRow(tabSet, 0, 44, "SOC Limiter");
+    s_swLimiter = makeSwitch(row0, 168, 9, cbLimiterSwitch);
     s_ddLimiterSoc = lv_dropdown_create(row0);
-    lv_obj_set_pos(s_ddLimiterSoc, 228, 5);
-    lv_obj_set_size(s_ddLimiterSoc, 84, 26);   // right edge: 228+84=312 ✓
+    lv_obj_set_pos(s_ddLimiterSoc, 228, 9);
+    lv_obj_set_size(s_ddLimiterSoc, 84, 26);       // right edge 312 ✓
     lv_dropdown_set_options(s_ddLimiterSoc, "100%\n95%\n90%\n85%\n80%");
-    lv_dropdown_set_selected(s_ddLimiterSoc, 2);
+    lv_dropdown_set_selected(s_ddLimiterSoc, 2);    // default 90%
     lv_obj_set_style_bg_color(s_ddLimiterSoc, C(COL_CARD), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_ddLimiterSoc, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_ddLimiterSoc, C(COL_TEXT), LV_PART_MAIN);
     lv_obj_set_style_border_color(s_ddLimiterSoc, C(COL_BORDER), LV_PART_MAIN);
     lv_obj_add_event_cb(s_ddLimiterSoc, cbLimiterSocDropdown, LV_EVENT_VALUE_CHANGED, nullptr);
 
-    lv_obj_t* row1 = makeSettingsRow(tabSet, 36, 36, "Charge FET");
-    s_swCharge = makeSwitch(row1, 260, 5, cbChargeSwitch);
+    // Row 1 – Charge FET
+    lv_obj_t* row1 = makeSettingsRow(tabSet, 44, 44, "Charge FET");
+    s_swCharge = makeSwitch(row1, 260, 9, cbChargeSwitch);
 
-    lv_obj_t* row2 = makeSettingsRow(tabSet, 72, 36, "Discharge FET");
-    s_swDischarge = makeSwitch(row2, 260, 5, cbDischargeSwitch);
+    // Row 2 – Discharge FET
+    lv_obj_t* row2 = makeSettingsRow(tabSet, 88, 44, "Discharge FET");
+    s_swDischarge = makeSwitch(row2, 260, 9, cbDischargeSwitch);
 
-    lv_obj_t* row3 = makeSettingsRow(tabSet, 108, 36, "Backlight");
+    // Row 3 – Backlight slider (no percentage label)
+    lv_obj_t* row3 = makeSettingsRow(tabSet, 132, 44, "Backlight");
     s_sliderBl = lv_slider_create(row3);
-    lv_obj_set_pos(s_sliderBl, 116, 8);
-    lv_obj_set_size(s_sliderBl, 152, 20);      // right edge: 116+152=268 ✓
+    lv_obj_set_pos(s_sliderBl, 116, 12);
+    lv_obj_set_size(s_sliderBl, 196, 20);          // right edge 312 ✓
     lv_slider_set_range(s_sliderBl, 10, 100);
     lv_slider_set_value(s_sliderBl, 100, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_sliderBl, C(COL_BORDER), LV_PART_MAIN);
@@ -484,13 +478,6 @@ static void buildUi() {
     lv_obj_set_style_border_color(s_sliderBl, C(COL_ACCENT), LV_PART_KNOB);
     lv_obj_set_style_border_width(s_sliderBl, 2, LV_PART_KNOB);
     lv_obj_add_event_cb(s_sliderBl, cbBacklightSlider, LV_EVENT_VALUE_CHANGED, nullptr);
-
-    s_lblBlVal = lv_label_create(row3);
-    lv_obj_set_pos(s_lblBlVal, 272, 9);
-    lv_obj_set_size(s_lblBlVal, 40, 18);
-    lv_label_set_text(s_lblBlVal, "100%");
-    lv_obj_set_style_text_color(s_lblBlVal, C(COL_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(s_lblBlVal, &lv_font_montserrat_12, LV_PART_MAIN);
 }
 
 
@@ -577,26 +564,6 @@ static void updateMainTab() {
     lv_label_set_text(s_lblBmsStrip, bmsText);
     lv_obj_set_style_text_color(s_lblBmsStrip, dotCol, LV_PART_MAIN);
 
-    if (wifiIsConnected()) {
-        char wbuf[20];
-        snprintf(wbuf, sizeof(wbuf), "WiFi %ddBm", wifiGetRssi());
-        lv_label_set_text(s_lblWifiStrip, wbuf);
-        lv_obj_set_style_text_color(s_lblWifiStrip, C(COL_GREEN), LV_PART_MAIN);
-    } else {
-        lv_label_set_text(s_lblWifiStrip, "WiFi off");
-        lv_obj_set_style_text_color(s_lblWifiStrip, C(COL_ORANGE), LV_PART_MAIN);
-    }
-
-    if (mqttIsConnected()) {
-        lv_label_set_text(s_lblMqttStrip, "MQTT on");
-        lv_obj_set_style_text_color(s_lblMqttStrip, C(COL_GREEN), LV_PART_MAIN);
-    } else if (mqttGetState() == MqttState::MQTT_DISABLED) {
-        lv_label_set_text(s_lblMqttStrip, "MQTT off");
-        lv_obj_set_style_text_color(s_lblMqttStrip, C(COL_MUTED), LV_PART_MAIN);
-    } else {
-        lv_label_set_text(s_lblMqttStrip, "MQTT …");
-        lv_obj_set_style_text_color(s_lblMqttStrip, C(COL_ORANGE), LV_PART_MAIN);
-    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -697,14 +664,14 @@ static void updateInfoTab() {
     lv_obj_set_style_text_color(s_infoMqtt, mq ? C(COL_GREEN) : C(COL_RED), LV_PART_MAIN);
 
     // Uptime
-    uint32_t sec = millis() / 1000UL;
-    uint32_t d   = sec / 86400UL; sec %= 86400UL;
-    uint32_t h   = sec / 3600UL;  sec %= 3600UL;
-    uint32_t m   = sec / 60UL;
-    snprintf(buf, sizeof(buf), "%lud %02lu:%02lu",
-             (unsigned long)d, (unsigned long)h, (unsigned long)m);
+    uint32_t tot = millis() / 1000UL;
+    uint32_t d   = tot / 86400UL; tot %= 86400UL;
+    uint32_t h   = tot / 3600UL;  tot %= 3600UL;
+    uint32_t m   = tot / 60UL;
+    uint32_t s   = tot % 60UL;
+    snprintf(buf, sizeof(buf), "%lud %02lu:%02lu:%02lu",
+            (unsigned long)d,(unsigned long)h,(unsigned long)m,(unsigned long)s);
     lv_label_set_text(s_infoUptime, buf);
-    lv_obj_set_style_text_color(s_infoUptime, C(COL_TEXT), LV_PART_MAIN);
 
     // BMS connection state
     bool bmsConn = (bmsGetState() == BmsState::CONNECTED);
