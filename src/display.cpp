@@ -55,7 +55,7 @@ static bool               s_forceRefresh  = false;
 #define COL_CARD    0x1E293B
 #define COL_BORDER  0x334155
 #define COL_TEXT    0xF1F5F9
-#define COL_MUTED   0x94A3B8
+#define COL_MUTED   0xCBD5E1
 #define COL_ACCENT  0x38BDF8
 #define COL_GREEN   0x22C55E
 #define COL_ORANGE  0xF59E0B
@@ -107,6 +107,9 @@ static lv_obj_t* s_infoWifiMode = nullptr;
 static lv_obj_t* s_infoApSsid   = nullptr;
 static lv_obj_t* s_infoApPass = nullptr;
 static lv_obj_t* s_infoApIp     = nullptr;
+
+
+static lv_style_t s_style1bpp;
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -186,14 +189,14 @@ static lv_obj_t* makeInfoCell(lv_obj_t* parent,
     lv_obj_set_size(keyLbl, w, 18);
     lv_label_set_text(keyLbl, key);
     lv_obj_set_style_text_color(keyLbl, C(COL_MUTED), LV_PART_MAIN);
-    lv_obj_set_style_text_font(keyLbl, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_font(keyLbl, &montserrat_12_1bpp, LV_PART_MAIN);
 
     lv_obj_t* valLbl = lv_label_create(parent);
     lv_obj_set_pos(valLbl, x, y + 17);
     lv_obj_set_size(valLbl, w, 20);
     lv_label_set_text(valLbl, "--");
     lv_obj_set_style_text_color(valLbl, C(COL_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(valLbl, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_font(valLbl, &montserrat_16_1bpp, LV_PART_MAIN);
     lv_label_set_long_mode(valLbl, LV_LABEL_LONG_CLIP);
 
     *outVal = valLbl;
@@ -219,7 +222,7 @@ static lv_obj_t* makeSettingsRow(lv_obj_t* parent, lv_coord_t y,
     lv_obj_set_pos(lbl, 12, (h - 20) / 2);
     lv_label_set_text(lbl, label);
     lv_obj_set_style_text_color(lbl, C(COL_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl, &montserrat_16_1bpp, LV_PART_MAIN);
     return row;
 }
 
@@ -243,7 +246,7 @@ static lv_obj_t* makeListRow(lv_obj_t* parent, lv_coord_t y,
     lv_obj_set_pos(keyLbl, 12, 4);
     lv_label_set_text(keyLbl, key);
     lv_obj_set_style_text_color(keyLbl, C(COL_MUTED), LV_PART_MAIN);
-    lv_obj_set_style_text_font(keyLbl, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_font(keyLbl, &montserrat_12_1bpp, LV_PART_MAIN);
 
     lv_obj_t* valLbl = lv_label_create(row);
     lv_obj_set_pos(valLbl, 12, 20);
@@ -251,7 +254,7 @@ static lv_obj_t* makeListRow(lv_obj_t* parent, lv_coord_t y,
     lv_label_set_text(valLbl, "--");
     lv_label_set_long_mode(valLbl, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_color(valLbl, C(COL_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(valLbl, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(valLbl, &montserrat_20_1bpp, LV_PART_MAIN);
 
     *outVal = valLbl;
     return row;
@@ -287,6 +290,11 @@ static lv_obj_t* makeSwitch(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_style_pad_column((t), 0, LV_PART_MAIN)
 
 static void buildUi() {
+    // // ── 1 bpp text rendering — eliminates anti-alias blending artefacts ──
+    // lv_style_init(&s_style1bpp);
+    // lv_style_set_text_opa(&s_style1bpp, LV_OPA_COVER);
+    // lv_style_set_text_decor(&s_style1bpp, LV_TEXT_DECOR_NONE);
+
     lv_obj_t* scr = lv_scr_act();
     lv_obj_set_style_bg_color(scr, C(COL_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
@@ -302,7 +310,7 @@ static void buildUi() {
     lv_obj_set_style_border_color(bar, C(COL_BORDER), LV_PART_MAIN);
     lv_obj_set_style_border_width(bar, 1, LV_PART_MAIN);
     lv_obj_set_style_text_color(bar, C(COL_MUTED), LV_PART_ITEMS);
-    lv_obj_set_style_text_font(bar, &lv_font_montserrat_16, LV_PART_ITEMS);
+    lv_obj_set_style_text_font(bar, &montserrat_16_1bpp, LV_PART_ITEMS);
     lv_obj_set_style_text_color(bar, C(COL_ACCENT),
         (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM,
@@ -340,13 +348,13 @@ static void buildUi() {
     // SOC label – parented to tabMain (solid COL_BG) → correct glyph blending
     s_lblSocVal = lv_label_create(tabMain);
     lv_label_set_text(s_lblSocVal, "--%");
-    lv_obj_set_style_text_font(s_lblSocVal, &lv_font_montserrat_36, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblSocVal, &montserrat_36_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblSocVal, C(COL_TEXT), LV_PART_MAIN);
     lv_obj_align_to(s_lblSocVal, s_arcSoc, LV_ALIGN_CENTER, 0, -6);
 
     lv_obj_t* lblSocSub = lv_label_create(tabMain);
     lv_label_set_text(lblSocSub, "State of Charge");
-    lv_obj_set_style_text_font(lblSocSub, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_font(lblSocSub, &montserrat_12_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(lblSocSub, C(COL_MUTED), LV_PART_MAIN);
     lv_obj_align_to(lblSocSub, s_arcSoc, LV_ALIGN_CENTER, 0, 24);
 
@@ -364,14 +372,14 @@ static void buildUi() {
     lv_obj_set_size(s_lblCurrentVal, 166, 44);
     lv_label_set_text(s_lblCurrentVal, "-- A");
     lv_label_set_long_mode(s_lblCurrentVal, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_font(s_lblCurrentVal, &lv_font_montserrat_36, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblCurrentVal, &montserrat_36_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblCurrentVal, C(COL_MUTED), LV_PART_MAIN);
 
     s_lblCurrentDir = lv_label_create(tabMain);
     lv_obj_set_pos(s_lblCurrentDir, 150, 58);
     lv_obj_set_size(s_lblCurrentDir, 166, 20);
     lv_label_set_text(s_lblCurrentDir, "No data");
-    lv_obj_set_style_text_font(s_lblCurrentDir, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblCurrentDir, &montserrat_16_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblCurrentDir, C(COL_MUTED), LV_PART_MAIN);
 
     // Separator + time remaining
@@ -386,14 +394,14 @@ static void buildUi() {
     lv_obj_set_pos(s_lblTimeLabel, 150, 90);
     lv_obj_set_size(s_lblTimeLabel, 166, 18);
     lv_label_set_text(s_lblTimeLabel, "Time remaining");
-    lv_obj_set_style_text_font(s_lblTimeLabel, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblTimeLabel, &montserrat_14_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblTimeLabel, C(COL_MUTED), LV_PART_MAIN);
 
     s_lblTimeValue = lv_label_create(tabMain);
     lv_obj_set_pos(s_lblTimeValue, 150, 110);
     lv_obj_set_size(s_lblTimeValue, 166, 26);
     lv_label_set_text(s_lblTimeValue, "--");
-    lv_obj_set_style_text_font(s_lblTimeValue, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblTimeValue, &montserrat_20_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblTimeValue, C(COL_TEXT), LV_PART_MAIN);
 
     // BMS-only status indicator (bottom-right, no WiFi/MQTT)
@@ -410,7 +418,7 @@ static void buildUi() {
     lv_obj_set_pos(s_lblBmsStrip, 162, 131);
     lv_obj_set_size(s_lblBmsStrip, 154, 14);
     lv_label_set_text(s_lblBmsStrip, "BMS --");
-    lv_obj_set_style_text_font(s_lblBmsStrip, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblBmsStrip, &montserrat_12_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblBmsStrip, C(COL_MUTED), LV_PART_MAIN);
 
     // ══════════════════════════════════════════════════════════════════════
