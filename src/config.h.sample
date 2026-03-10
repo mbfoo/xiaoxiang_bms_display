@@ -7,3 +7,5 @@
 #define CONFIG_MQTT_TOPIC "xiaoxiang_bms"
 #define CONFIG_MAX_CHARGE_SOC 80
 #define CONFIG_SOC_LIMIT_ENABLED false
+#define CONFIG_AP_NAME "bms-ap"
+#define CONFIG_AP_PASSWORD "123456789"

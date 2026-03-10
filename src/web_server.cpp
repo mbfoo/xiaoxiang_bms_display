@@ -245,7 +245,7 @@ static void handleConfigGet() {
     page += F("<label>AP SSID</label><input type='text' name='apSsid' maxlength='31' value='");
     page += String(c.apSsid);
     page += F("'>");
-    page += F("<label>AP Password</label><input type='password' name='apPassword' maxlength='31' value='");
+    page += F("<label>AP Password</label><input type='text' name='apPassword' maxlength='31' value='");
     page += String(c.apPassword);
     page += F("'>");
 

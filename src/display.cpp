@@ -105,6 +105,7 @@ static lv_obj_t* s_swAp         = nullptr;
 // INFO tab
 static lv_obj_t* s_infoWifiMode = nullptr;
 static lv_obj_t* s_infoApSsid   = nullptr;
+static lv_obj_t* s_infoApPass = nullptr;
 static lv_obj_t* s_infoApIp     = nullptr;
 
 
@@ -441,17 +442,18 @@ static void buildUi() {
     lv_obj_add_flag(tabInfo, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(tabInfo, LV_DIR_VER);
 
-    makeListRow(tabInfo,   0, "IP Address", &s_infoIp);
-    makeListRow(tabInfo,  44, "WiFi",       &s_infoWifi);
-    makeListRow(tabInfo,  88, "MQTT",       &s_infoMqtt);
-    makeListRow(tabInfo, 132, "Uptime",     &s_infoUptime);
-    makeListRow(tabInfo, 176, "BMS",        &s_infoBms);
-    makeListRow(tabInfo, 220, "BMS Name",   &s_infoBmsName);
-    makeListRow(tabInfo, 264, "Publishes",  &s_infoPub);
-    makeListRow(tabInfo, 308, "SOC Limit",  &s_infoSocLim);
-    makeListRow(tabInfo, 352, "WiFi Mode",  &s_infoWifiMode);
-    makeListRow(tabInfo, 396, "AP SSID",    &s_infoApSsid);
-    makeListRow(tabInfo, 440, "AP IP",      &s_infoApIp);
+    makeListRow(tabInfo,   0, "IP Address",  &s_infoIp);
+    makeListRow(tabInfo,  44, "WiFi",        &s_infoWifi);
+    makeListRow(tabInfo,  88, "MQTT",        &s_infoMqtt);
+    makeListRow(tabInfo, 132, "Uptime",      &s_infoUptime);
+    makeListRow(tabInfo, 176, "BMS",         &s_infoBms);
+    makeListRow(tabInfo, 220, "BMS Name",    &s_infoBmsName);
+    makeListRow(tabInfo, 264, "Publishes",   &s_infoPub);
+    makeListRow(tabInfo, 308, "SOC Limit",   &s_infoSocLim);
+    makeListRow(tabInfo, 352, "WiFi Mode",   &s_infoWifiMode);
+    makeListRow(tabInfo, 396, "AP SSID",     &s_infoApSsid);
+    makeListRow(tabInfo, 440, "AP Password", &s_infoApPass);
+    makeListRow(tabInfo, 484, "AP IP",       &s_infoApIp);
 
     // ══════════════════════════════════════════════════════════════════════
     // Tab 3 – SET   (single-column scrollable list, 4 rows × 44 px = 176 px)
@@ -734,6 +736,11 @@ static void updateInfoTab() {
     lv_label_set_text(s_infoApSsid, configGetApSsid());
     lv_obj_set_style_text_color(s_infoApSsid,
         configGetApEnabled() ? C(COL_ACCENT) : C(COL_MUTED), LV_PART_MAIN);
+
+    // AP passwd
+    lv_label_set_text(s_infoApPass, configGetApPassword());
+    lv_obj_set_style_text_color(s_infoApPass,
+        configGetApEnabled() ? C(COL_TEXT) : C(COL_MUTED), LV_PART_MAIN);
 
     // AP IP
     lv_label_set_text(s_infoApIp,

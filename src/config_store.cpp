@@ -19,8 +19,8 @@ static void applyDefaults() {
     s_cfg.socLimitEnabled = CONFIG_SOC_LIMIT_ENABLED;
     // AP defaults
     s_cfg.apEnabled = false;
-    strncpy(s_cfg.apSsid,     "bms-ap", sizeof(s_cfg.apSsid)     - 1);
-    strncpy(s_cfg.apPassword, "123456", sizeof(s_cfg.apPassword) - 1);
+    strncpy(s_cfg.apSsid,     CONFIG_AP_NAME, sizeof(s_cfg.apSsid)     - 1);
+    strncpy(s_cfg.apPassword, CONFIG_AP_PASSWORD, sizeof(s_cfg.apPassword) - 1);
     Serial.println("[CFG] Defaults applied from config.h");
 }
 
