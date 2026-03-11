@@ -60,6 +60,7 @@ static bool               s_forceRefresh  = false;
 #define COL_GREEN   0x22C55E
 #define COL_ORANGE  0xF59E0B
 #define COL_RED     0xEF4444
+#define COL_YELLOW  0xEDD609
 
 // ─── Widget handles ── MAIN ───────────────────────────────────────────────────
 static lv_obj_t* s_arcSoc        = nullptr;
@@ -544,7 +545,7 @@ static void updateMainTab() {
     // Arc colour follows SOC
     lv_arc_set_value(s_arcSoc, valid ? soc : 0);
     lv_color_t arcCol = valid
-        ? (soc >= 50 ? C(COL_GREEN) : soc >= 20 ? C(COL_ORANGE) : C(COL_RED))
+        ? (soc >= 50 ? C(COL_GREEN) : soc >= 20 ? C(COL_YELLOW) : C(COL_RED))
         : C(COL_BORDER);
     lv_obj_set_style_arc_color(s_arcSoc, arcCol, LV_PART_INDICATOR);
 
