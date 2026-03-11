@@ -8,7 +8,7 @@
 #define HIST_FILE_PATH      "/bms_hist.bin"
 #define HIST_FILE_MAGIC     0xBEEFCAFEUL
 #define HIST_FILE_VERSION   2
-#define SAVE_INTERVAL_MS    (1UL * 60UL * 1000UL)   // 1 minutes
+#define SAVE_INTERVAL_MS    (10UL * 60UL * 1000UL)   // 10 minutes
 
 // ─── File layout ─────────────────────────────────────────────────────────────
 // [SDFileHeader]
