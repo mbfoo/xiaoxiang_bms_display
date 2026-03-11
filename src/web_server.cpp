@@ -7,6 +7,8 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 #include "history.h"
+#include <SD.h>
+#include "history_sd.h"
 
 
 static WebServer s_server(80);
@@ -794,7 +796,12 @@ body{background:#0F172A;color:#F1F5F9;font-family:system-ui,-apple-system,sans-s
 
 <script>
 // ── CDN sources ────────────────────────────────────────────────────────────────
-const SRCS = [
+const SRCS_LOCAL = [
+  '/js/chart.js',
+  '/js/hammer.js',
+  '/js/zoom.js'
+];
+const SRCS_CDN = [
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js',
   'https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js',
   'https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js'
@@ -1069,26 +1076,34 @@ function resetZoom() {
 function retryLoad() { setWin(lastWinSec); }
 
 // ── Bootstrap: load CDN scripts then render ────────────────────────────────────
-showOverlay('⏳', 'Loading Chart.js from CDN...', false);
 
-SRCS.reduce((p, src) => p.then(() => loadScript(src)), Promise.resolve())
+async function tryLoadSrcs(srcs) {
+  for (const src of srcs)
+    await loadScript(src);
+}
+
+showOverlay('⏳', 'Loading chart library...', false);
+
+tryLoadSrcs(SRCS_LOCAL)
+  .catch(() => {
+    showOverlay('⏳', 'Local JS not on SD card.\nTrying CDN...', false);
+    return tryLoadSrcs(SRCS_CDN);
+  })
   .then(async () => {
     Chart.register(window.ChartZoom);
-    // Fetch server time first so setWin anchors to the correct epoch
     try {
       showOverlay('⏳', 'Fetching server time...', false);
       const r = await fetch('/api/now');
-      const d = await r.json();
-      nowSec = d.now;
+      nowSec = (await r.json()).now;
     } catch(e) {
       showOverlay('⚠️', 'Could not reach /api/now\n' + e.message, true);
       return;
     }
-    setWin(300);   // now anchors correctly to server boot epoch
+    setWin(300);
   })
   .catch(e => {
     showOverlay('⚠️',
-      'Could not load Chart.js.\n\nMake sure the phone is connected\nto WiFi so it can reach the CDN.\n\n' + e.message,
+      'Could not load chart library.\n\nFor AP mode: copy chart.js, hammer.js,\nzoom.js to the SD card root.\n\n' + e.message,
       true);
   });
 </script>
@@ -1105,6 +1120,36 @@ static void handleHistory() {
     s_server.send_P(200, "text/html", HISTORY_PAGE);
 }
 
+// ─── Serve a file from SD card ────────────────────────────────────────────────
+static void serveSDFile(const char* sdPath, const char* contentType) {
+    if (!historySDAvailable()) {
+        s_server.send(503, "text/plain", "SD not available");
+        return;
+    }
+    File f = SD.open(sdPath, FILE_READ);
+    if (!f) {
+        s_server.send(404, "text/plain", "File not found on SD");
+        Serial.printf("[WEB] SD file not found: %s\n", sdPath);
+        return;
+    }
+    // One-week cache — browser won't re-fetch until cache expires
+    s_server.sendHeader("Cache-Control", "public, max-age=604800");
+    s_server.setContentLength(f.size());
+    s_server.send(200, contentType, "");
+
+    uint8_t buf[512];
+    while (f.available()) {
+        int n = f.read(buf, sizeof(buf));
+        if (n > 0) s_server.sendContent(reinterpret_cast<const char*>(buf), n);
+    }
+    f.close();
+    Serial.printf("[WEB] Served SD file: %s\n", sdPath);
+}
+
+static void handleJsChart()  { serveSDFile("/chart.js",  "application/javascript"); }
+static void handleJsHammer() { serveSDFile("/hammer.js", "application/javascript"); }
+static void handleJsZoom()   { serveSDFile("/zoom.js",   "application/javascript"); }
+
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Init / task
@@ -1119,6 +1164,9 @@ void webServerInit() {
     s_server.on("/api/history", HTTP_GET,  handleApiHistory);
     s_server.on("/history",     HTTP_GET,  handleHistory);
     s_server.on("/api/now",     HTTP_GET,  handleApiNow);
+    s_server.on("/js/chart.js", HTTP_GET,  handleJsChart);
+    s_server.on("/js/hammer.js",HTTP_GET,  handleJsHammer);
+    s_server.on("/js/zoom.js",  HTTP_GET,  handleJsZoom);
 
 
 
