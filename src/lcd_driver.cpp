@@ -105,7 +105,7 @@ void lcdInit() {
 
     lcd_writeCmd(0x11); delay(120);
 
-    lcd_writeCmd(0x36); lcd_writeData(0x20);   // MADCTL: landscape
+    lcd_writeCmd(0x36); lcd_writeData(0x28);   // MADCTL: landscape + BGR panel
     lcd_writeCmd(0x3A); lcd_writeData(0x05);   // RGB565
 
     lcd_writeCmd(0xB0); lcd_writeData(0x00); lcd_writeData(0xE8);
