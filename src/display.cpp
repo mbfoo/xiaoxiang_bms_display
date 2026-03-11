@@ -80,7 +80,9 @@ static lv_obj_t* s_pkRemain   = nullptr;
 static lv_obj_t* s_pkTemp     = nullptr;
 static lv_obj_t* s_pkCells    = nullptr;
 static lv_obj_t* s_pkCycles   = nullptr;
-static lv_obj_t* s_pkFets     = nullptr;
+static lv_obj_t* s_pkCell[4]      = {nullptr, nullptr, nullptr, nullptr};
+static lv_obj_t* s_pkChargeFet    = nullptr;
+static lv_obj_t* s_pkDischargeFet = nullptr;
 static lv_obj_t* s_pkLimiter  = nullptr;
 
 // ─── Widget handles ── INFO ───────────────────────────────────────────────────
@@ -107,9 +109,6 @@ static lv_obj_t* s_infoWifiMode = nullptr;
 static lv_obj_t* s_infoApSsid   = nullptr;
 static lv_obj_t* s_infoApPass = nullptr;
 static lv_obj_t* s_infoApIp     = nullptr;
-
-
-static lv_style_t s_style1bpp;
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -290,11 +289,6 @@ static lv_obj_t* makeSwitch(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_style_pad_column((t), 0, LV_PART_MAIN)
 
 static void buildUi() {
-    // // ── 1 bpp text rendering — eliminates anti-alias blending artefacts ──
-    // lv_style_init(&s_style1bpp);
-    // lv_style_set_text_opa(&s_style1bpp, LV_OPA_COVER);
-    // lv_style_set_text_decor(&s_style1bpp, LV_TEXT_DECOR_NONE);
-
     lv_obj_t* scr = lv_scr_act();
     lv_obj_set_style_bg_color(scr, C(COL_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
@@ -431,14 +425,20 @@ static void buildUi() {
     lv_obj_add_flag(tabPack, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(tabPack, LV_DIR_VER);
 
-    makeListRow(tabPack,   0, "Voltage",     &s_pkVoltage);
-    makeListRow(tabPack,  44, "Power",       &s_pkPower);
-    makeListRow(tabPack,  88, "Remaining",   &s_pkRemain);
-    makeListRow(tabPack, 132, "Temperature", &s_pkTemp);
-    makeListRow(tabPack, 176, "Cells",       &s_pkCells);
-    makeListRow(tabPack, 220, "Cycles",      &s_pkCycles);
-    makeListRow(tabPack, 264, "FETs",        &s_pkFets);
-    makeListRow(tabPack, 308, "SOC Limiter", &s_pkLimiter);
+    makeListRow(tabPack,   0, "Voltage",        &s_pkVoltage);
+    makeListRow(tabPack,  44, "Power",          &s_pkPower);
+    makeListRow(tabPack,  88, "Remaining",      &s_pkRemain);
+    makeListRow(tabPack, 132, "Temperature",    &s_pkTemp);
+    makeListRow(tabPack, 176, "Cycles",         &s_pkCycles);
+    makeListRow(tabPack, 220, "Cell delta",     &s_pkCells);   // delta stays
+    makeListRow(tabPack, 264, "Charge FET",     &s_pkChargeFet);
+    makeListRow(tabPack, 308, "Discharge FET",  &s_pkDischargeFet);
+    makeListRow(tabPack, 352, "SOC Limiter",    &s_pkLimiter);
+    // Individual cell voltages
+    makeListRow(tabPack, 396, "Cell 1",         &s_pkCell[0]);
+    makeListRow(tabPack, 440, "Cell 2",         &s_pkCell[1]);
+    makeListRow(tabPack, 484, "Cell 3",         &s_pkCell[2]);
+    makeListRow(tabPack, 528, "Cell 4",         &s_pkCell[3]);
 
     // ══════════════════════════════════════════════════════════════════════
     // Tab 2 – INFO  (single-column scrollable list, 8 rows × 44 px = 352 px)
@@ -546,9 +546,8 @@ static void updateMainTab() {
             cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_RED) : C(COL_TEXT),
             LV_PART_MAIN);
         lv_label_set_text(s_lblCurrentDir,
-            cur > 0.5f  ? LV_SYMBOL_UP " Charging"
-          : cur < -0.5f ? LV_SYMBOL_DOWN " Discharging"
-          : "Idle");
+            cur > 0.5f  ? "+ Charging"    :
+            cur < -0.5f ? "- Discharging" : "Idle");
         lv_obj_set_style_text_color(s_lblCurrentDir,
             cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_ORANGE) : C(COL_MUTED),
             LV_PART_MAIN);
@@ -591,8 +590,8 @@ static void updateMainTab() {
     const char* bmsText;
     switch (bs) {
         case BmsState::CONNECTED:    bmsText = "BMS OK";       break;
-        case BmsState::CONNECTING:   bmsText = "BMS conn…";    break;
-        case BmsState::SCANNING:     bmsText = "BMS scan…";    break;
+        case BmsState::CONNECTING:   bmsText = "BMS conn...";  break;
+        case BmsState::SCANNING:     bmsText = "BMS scan...";  break;
         default:                     bmsText = "BMS offline";  break;
     }
     lv_label_set_text(s_lblBmsStrip, bmsText);
@@ -605,70 +604,122 @@ static void updateMainTab() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void updatePackTab() {
+    bool valid = bmsIsDataValid();
     char buf[32];
 
-    if (!bmsIsDataValid()) {
-        const char* dash = "--";
-        lv_label_set_text(s_pkVoltage, dash);
-        lv_label_set_text(s_pkPower,   dash);
-        lv_label_set_text(s_pkRemain,  dash);
-        lv_label_set_text(s_pkTemp,    dash);
-        lv_label_set_text(s_pkCells,   dash);
-        lv_label_set_text(s_pkCycles,  dash);
-        lv_label_set_text(s_pkFets,    dash);
-        lv_label_set_text(s_pkLimiter, dash);
-        return;
-    }
+    // Voltage
+    snprintf(buf, sizeof(buf), "%.2f V", bmsGetVoltage());
+    lv_label_set_text(s_pkVoltage, valid ? buf : "--");
+    lv_obj_set_style_text_color(s_pkVoltage, C(COL_ACCENT), LV_PART_MAIN);
 
-    const BmsBasicInfo& b = bmsGetData().basic;
-    const BmsCellData&  c = bmsGetData().cells;
-    const BatEstimate&  e = batEstGet();
-
-    snprintf(buf, sizeof(buf), "%.2f V", b.totalVoltage_V);
-    lv_label_set_text(s_pkVoltage, buf);
-
-    float pwr = batEstIsValid() ? e.power_W : (b.totalVoltage_V * b.current_A);
-    snprintf(buf, sizeof(buf), "%.0f W", pwr);
-    lv_label_set_text(s_pkPower, buf);
-
-    float remWh = batEstIsValid() ? e.remainingEnergy_Wh
-                                  : (b.remainCapacity_Ah * b.totalVoltage_V);
-    snprintf(buf, sizeof(buf), "%.1fAh / %.0fWh", b.remainCapacity_Ah, remWh);
-    lv_label_set_text(s_pkRemain, buf);
-
-    if (b.numNTC > 0)
-        snprintf(buf, sizeof(buf), "%.1f°C", b.temperature_C[0]);
-    else
-        snprintf(buf, sizeof(buf), "--");
-    lv_label_set_text(s_pkTemp, buf);
-
-    if (c.valid && c.cellCount > 0) {
-        uint16_t mn = c.cellVoltage_mV[0], mx = c.cellVoltage_mV[0];
-        for (uint8_t i = 1; i < c.cellCount; ++i) {
-            if (c.cellVoltage_mV[i] < mn) mn = c.cellVoltage_mV[i];
-            if (c.cellVoltage_mV[i] > mx) mx = c.cellVoltage_mV[i];
-        }
-        snprintf(buf, sizeof(buf), "%dS  d=%dmV", c.cellCount, mx - mn);
+    // Power
+    if (batEstIsValid()) {
+        snprintf(buf, sizeof(buf), "%.1f W", batEstGet().power_W);
+        lv_label_set_text(s_pkPower, buf);
     } else {
-        snprintf(buf, sizeof(buf), "--");
+        lv_label_set_text(s_pkPower, "--");
     }
-    lv_label_set_text(s_pkCells, buf);
+    lv_obj_set_style_text_color(s_pkPower, C(COL_TEXT), LV_PART_MAIN);
 
-    snprintf(buf, sizeof(buf), "%u", (unsigned)b.cycleCount);
-    lv_label_set_text(s_pkCycles, buf);
+    // Remaining capacity
+    if (valid) {
+        snprintf(buf, sizeof(buf), "%.2f Ah", bmsGetData().basic.remainCapacity_Ah);
+        lv_label_set_text(s_pkRemain, buf);
+    } else {
+        lv_label_set_text(s_pkRemain, "--");
+    }
+    lv_obj_set_style_text_color(s_pkRemain, C(COL_TEXT), LV_PART_MAIN);
 
-    snprintf(buf, sizeof(buf), "C:%s D:%s",
-             bmsChargeFetOn()    ? "ON" : "off",
-             bmsdischargeFetOn() ? "ON" : "off");
-    lv_label_set_text(s_pkFets, buf);
+    // Temperature
+    snprintf(buf, sizeof(buf), "%.1f C", bmsGetTemperature(0));
+    lv_label_set_text(s_pkTemp, valid ? buf : "--");
+    lv_obj_set_style_text_color(s_pkTemp, C(COL_TEXT), LV_PART_MAIN);
 
+    // Cycles
+    snprintf(buf, sizeof(buf), "%u", valid ? (unsigned)bmsGetData().basic.cycleCount : 0u);
+    lv_label_set_text(s_pkCycles, valid ? buf : "--");
+    lv_obj_set_style_text_color(s_pkCycles, C(COL_TEXT), LV_PART_MAIN);
+
+    // Cell delta (min→max spread)
+    if (valid && bmsGetData().cells.valid) {
+        const BmsCellData& c = bmsGetData().cells;
+        uint16_t minV = 65535, maxV = 0;
+        for (uint8_t i = 0; i < c.cellCount && i < 4; i++) {
+            if (c.cellVoltage_mV[i] < minV) minV = c.cellVoltage_mV[i];
+            if (c.cellVoltage_mV[i] > maxV) maxV = c.cellVoltage_mV[i];
+        }
+        uint16_t delta = maxV - minV;
+        snprintf(buf, sizeof(buf), "%u mV", delta);
+        lv_label_set_text(s_pkCells, buf);
+        lv_obj_set_style_text_color(s_pkCells,
+            delta > 50 ? C(COL_RED) : delta > 20 ? C(COL_ORANGE) : C(COL_GREEN),
+            LV_PART_MAIN);
+    } else {
+        lv_label_set_text(s_pkCells, "--");
+        lv_obj_set_style_text_color(s_pkCells, C(COL_MUTED), LV_PART_MAIN);
+    }
+
+    // ── Charge FET ────────────────────────────────────────────────────────────
+    if (valid) {
+        bool chg = (bmsGetData().basic.fetStatus & 0x01) != 0;
+        lv_label_set_text(s_pkChargeFet, chg ? "ON" : "OFF");
+        lv_obj_set_style_text_color(s_pkChargeFet,
+            chg ? C(COL_GREEN) : C(COL_RED), LV_PART_MAIN);
+    } else {
+        lv_label_set_text(s_pkChargeFet, "--");
+        lv_obj_set_style_text_color(s_pkChargeFet, C(COL_MUTED), LV_PART_MAIN);
+    }
+
+    // ── Discharge FET ─────────────────────────────────────────────────────────
+    if (valid) {
+        bool dis = (bmsGetData().basic.fetStatus & 0x02) != 0;
+        lv_label_set_text(s_pkDischargeFet, dis ? "ON" : "OFF");
+        lv_obj_set_style_text_color(s_pkDischargeFet,
+            dis ? C(COL_GREEN) : C(COL_RED), LV_PART_MAIN);
+    } else {
+        lv_label_set_text(s_pkDischargeFet, "--");
+        lv_obj_set_style_text_color(s_pkDischargeFet, C(COL_MUTED), LV_PART_MAIN);
+    }
+
+    // ── SOC Limiter ───────────────────────────────────────────────────────────
     snprintf(buf, sizeof(buf), "%s / %u%%",
-             configGetSocLimitEnabled() ? "on" : "off",
-             (unsigned)configGetMaxChargeSoc());
+        configGetSocLimitEnabled() ? "on" : "off",
+        (unsigned)configGetMaxChargeSoc());
     lv_label_set_text(s_pkLimiter, buf);
     lv_obj_set_style_text_color(s_pkLimiter,
         configGetSocLimitEnabled() ? C(COL_ACCENT) : C(COL_MUTED), LV_PART_MAIN);
+
+    // ── Individual cell voltages ───────────────────────────────────────────────
+    if (valid && bmsGetData().cells.valid) {
+        const BmsCellData& c = bmsGetData().cells;
+        uint16_t minV = 65535, maxV = 0;
+        for (uint8_t i = 0; i < c.cellCount && i < 4; i++) {
+            if (c.cellVoltage_mV[i] < minV) minV = c.cellVoltage_mV[i];
+            if (c.cellVoltage_mV[i] > maxV) maxV = c.cellVoltage_mV[i];
+        }
+        for (uint8_t i = 0; i < 4; i++) {
+            if (i < c.cellCount) {
+                uint16_t v = c.cellVoltage_mV[i];
+                snprintf(buf, sizeof(buf), "%u mV", v);
+                lv_label_set_text(s_pkCell[i], buf);
+                // colour: lowest = red, highest = green, middle = white
+                lv_color_t col = (v == minV && minV != maxV) ? C(COL_RED)
+                               : (v == maxV && minV != maxV) ? C(COL_GREEN)
+                               : C(COL_TEXT);
+                lv_obj_set_style_text_color(s_pkCell[i], col, LV_PART_MAIN);
+            } else {
+                lv_label_set_text(s_pkCell[i], "n/a");
+                lv_obj_set_style_text_color(s_pkCell[i], C(COL_MUTED), LV_PART_MAIN);
+            }
+        }
+    } else {
+        for (uint8_t i = 0; i < 4; i++) {
+            lv_label_set_text(s_pkCell[i], "--");
+            lv_obj_set_style_text_color(s_pkCell[i], C(COL_MUTED), LV_PART_MAIN);
+        }
+    }
 }
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Update – INFO tab
@@ -709,7 +760,7 @@ static void updateInfoTab() {
 
     // BMS connection state
     bool bmsConn = (bmsGetState() == BmsState::CONNECTED);
-    lv_label_set_text(s_infoBms, bmsConn ? "connected" : "searching…");
+    lv_label_set_text(s_infoBms, bmsConn ? "connected" : "searching...");
     lv_obj_set_style_text_color(s_infoBms,
         bmsConn ? C(COL_GREEN) : C(COL_ORANGE), LV_PART_MAIN);
 
