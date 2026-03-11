@@ -24,11 +24,11 @@ void batEstFormatTime(uint32_t secs, char* buf, size_t bufLen) {
     uint32_t m = (secs % 3600) / 60;
     uint32_t s = secs % 60;
     if (h > 0)
-        snprintf(buf, bufLen, "%luh %02lum %02lus", h, m, s);
+        snprintf(buf, bufLen, "%lu hours", h);
     else if (m > 0)
-        snprintf(buf, bufLen, "%lum %02lus", m, s);
+        snprintf(buf, bufLen, "%lu minutes", m);
     else
-        snprintf(buf, bufLen, "%lus", s);
+        snprintf(buf, bufLen, "%lu seconds", s);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

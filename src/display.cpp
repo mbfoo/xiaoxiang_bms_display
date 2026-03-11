@@ -563,8 +563,8 @@ static void updateMainTab() {
             cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_RED) : C(COL_TEXT),
             LV_PART_MAIN);
         lv_label_set_text(s_lblCurrentDir,
-            cur > 0.5f  ? "+ Charging"    :
-            cur < -0.5f ? "- Discharging" : "Idle");
+            cur > 0.5f  ? "Charging"    :
+            cur < -0.5f ? "Discharging" : "Idle");
         lv_obj_set_style_text_color(s_lblCurrentDir,
             cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_ORANGE) : C(COL_MUTED),
             LV_PART_MAIN);
