@@ -62,7 +62,7 @@ bool historySDSave() {
     hdr.magic    = HIST_FILE_MAGIC;
     hdr.version  = HIST_FILE_VERSION;
     hdr.numTiers = HISTORY_TIER_COUNT;
-    hdr.savedTs  = millis() / 1000;
+    hdr.savedTs  = historyGetNewestTs();   // actual last point ts, not boot-relative millis
     f.write(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr));
 
     uint32_t totalPts = 0;
