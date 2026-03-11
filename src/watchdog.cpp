@@ -67,7 +67,7 @@ void watchdogTask() {
     if (now - s_lastCheckMs < WDT_CHECK_INTERVAL_MS) return;
     s_lastCheckMs = now;
 
-    bool bmsConnected = (bmsGetState() == BmsState::CONNECTED);
+    bool bmsConnected = (bmsGetState() == BmsState::CONNECTED) || bmsIsSimulation();
 
     // ── Track transitions ─────────────────────────────────────────────────────
     if (bmsConnected) {
