@@ -60,3 +60,16 @@ struct RingBuf_t {
     uint16_t      count;
 };
 const RingBuf_t* historyGetRingBuf(uint8_t tier);
+
+// Restore a full tier from saved data (oldest-first array of count points).
+// Clears the existing ring buffer before loading.
+void historyRestorePoints(uint8_t tier, const HistoryPoint* pts, uint16_t count);
+
+// Time offset — added to millis()/1000 for all new samples.
+// Set to the last saved timestamp after an SD restore so new points
+// continue in sequence instead of restarting from t=0.
+void     historySetTimeOffset(uint32_t offset);
+uint32_t historyGetTimeOffset();
+
+// Use this everywhere instead of millis()/1000 directly.
+uint32_t historyNow();

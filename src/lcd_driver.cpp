@@ -11,7 +11,7 @@
 // ─── Pins ─────────────────────────────────────────────────────────────────────
 #define LCD_MOSI      2
 #define LCD_SCLK      1
-#define LCD_MISO     -1
+// #define LCD_MISO     -1
 #define LCD_CS       14
 #define LCD_DC       15
 #define LCD_RST      22
@@ -100,7 +100,7 @@ void lcdInit() {
     ledcAttach(LCD_BL, LCD_BL_FREQ, LCD_BL_RES);
     lcdSetBacklight(100);
 
-    SPI.begin(LCD_SCLK, LCD_MISO, LCD_MOSI);
+    SPI.begin(LCD_SCLK, 3, LCD_MOSI);   // MISO=3 for SD card; LCD ignores MISO
     lcd_reset();
 
     lcd_writeCmd(0x11); delay(120);

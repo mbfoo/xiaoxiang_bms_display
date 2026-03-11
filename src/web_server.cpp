@@ -310,7 +310,7 @@ static void handleConfigSave() {
 
 static void handleApiNow() {
     char buf[32];
-    snprintf(buf, sizeof(buf), "{\"now\":%lu}", millis() / 1000);
+    snprintf(buf, sizeof(buf), "{\"now\":%lu}", historyNow());
     s_server.send(200, "application/json", buf);
 }
 
@@ -640,7 +640,7 @@ setInterval(refresh, 5000);
 // ═══════════════════════════════════════════════════════════════════════════════
 
 static void handleApiHistory() {
-    uint32_t nowSec  = millis() / 1000;
+    uint32_t nowSec  = historyNow();
     uint32_t toSec   = nowSec;
     uint32_t fromSec = (nowSec > 300) ? nowSec - 300 : 0;
 

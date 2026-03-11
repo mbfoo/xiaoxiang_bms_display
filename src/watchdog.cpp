@@ -1,6 +1,7 @@
 #include "watchdog.h"
 #include "jbd_bms.h"
 #include "esp_task_wdt.h"
+#include "history_sd.h"
 
 // ─── Internal state ───────────────────────────────────────────────────────────
 static uint32_t s_lastCheckMs        = 0;
@@ -16,6 +17,7 @@ static uint32_t s_bootMs = 0;
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 static void triggerReboot(const char* reason) {
+    historySDSave();
     Serial.printf("\n[WDT] *** REBOOTING: %s ***\n", reason);
     Serial.flush();
     delay(200);

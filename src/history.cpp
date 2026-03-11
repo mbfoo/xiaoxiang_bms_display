@@ -34,6 +34,8 @@ static Accum s_acc12;   // averages tier-1 points → tier-2
 static uint32_t s_lastSampleMs  = 0;
 static uint32_t s_sampleCounter = 0;
 
+static uint32_t s_timeOffset = 0;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Internal helpers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -114,7 +116,7 @@ void historyTask() {
 
     // ── Build tier-0 sample ───────────────────────────────────────────────────
     HistoryPoint pt = {};
-    pt.ts          = now / 1000;
+    pt.ts          = historyNow();
     pt.soc         = bmsGetSOC();
     pt.current_cA  = (int16_t)(bmsGetCurrent() * 100.0f);
 
@@ -265,3 +267,18 @@ const RingBuf_t* historyGetRingBuf(uint8_t tier) {
     if (tier >= HISTORY_TIER_COUNT) return nullptr;
     return reinterpret_cast<const RingBuf_t*>(&s_rings[tier]);
 }
+
+void historyRestorePoints(uint8_t tier, const HistoryPoint* pts, uint16_t count) {
+    if (tier >= HISTORY_TIER_COUNT) return;
+    RingBuf& r = s_rings[tier];
+    r.head  = 0;
+    r.count = 0;
+    uint16_t cap = r.capacity;
+    uint16_t n   = (count < cap) ? count : cap;
+    for (uint16_t i = 0; i < n; i++) ringPush(r, pts[i]);
+    Serial.printf("[HIST] Restored tier %u: %u points\n", tier, r.count);
+}
+
+void     historySetTimeOffset(uint32_t offset) { s_timeOffset = offset; }
+uint32_t historyGetTimeOffset()                { return s_timeOffset;   }
+uint32_t historyNow()                          { return s_timeOffset + millis() / 1000; }
