@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 #define CONFIG_MAGIC   0xBEEF
-#define CONFIG_VERSION 7
+#define CONFIG_VERSION 8
 
 struct __attribute__((packed)) ConfigData {
     uint16_t magic;
@@ -18,6 +18,7 @@ struct __attribute__((packed)) ConfigData {
     char     apSsid[32];
     char     apPassword[32];
     uint8_t  backlightPct;
+    float    estTauSeconds;     // EMA filter time constant (seconds)
 };
 
 void configInit();
@@ -36,7 +37,7 @@ bool        configGetApEnabled();
 const char* configGetApSsid();
 const char* configGetApPassword();
 uint8_t     configGetBacklight();
-
+float       configGetEstTau();
 
 void configSetWifiSsid       (const char* v);
 void configSetWifiPassword   (const char* v);
@@ -49,3 +50,4 @@ void configSetApEnabled      (bool v);
 void configSetApSsid         (const char* v);
 void configSetApPassword     (const char* v);
 void configSetBacklight      (uint8_t v);
+void configSetEstTau         (float tau);

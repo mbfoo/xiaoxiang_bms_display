@@ -32,7 +32,7 @@ void setup() {
     historyInit();
     historySDInit();   // mounts SD and loads snapshot into ring buffers
 
-    batEstInit();         // uses default tau = BAT_EST_TAU_S (30 s)
+    batEstInit(configGetEstTau());
     socLimiterInit();
     webServerInit();
     mqttInit();

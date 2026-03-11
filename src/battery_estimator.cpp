@@ -173,3 +173,12 @@ void batEstPrint() {
     }
     Serial.println("================================\n");
 }
+
+void batEstSetTau(float tauSeconds) {
+    if (tauSeconds < 1.0f) tauSeconds = 1.0f;
+    if (tauSeconds > 600.0f) tauSeconds = 600.0f;
+    s_tau = tauSeconds;
+    // Do NOT reset s_firstSample — filter keeps running smoothly
+    Serial.printf("[BAT EST] tau updated to %.1f s  (alpha@1s=%.4f)\n",
+        s_tau, calcAlpha(1.0f));
+}

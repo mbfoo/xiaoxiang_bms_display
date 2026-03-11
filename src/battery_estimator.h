@@ -99,3 +99,5 @@ void     batEstFormatTime(uint32_t seconds, char* buf, size_t bufLen);
 
 /** Print current estimates to Serial. */
 void     batEstPrint();
+
+void batEstSetTau(float tauSeconds);

@@ -251,6 +251,17 @@ static void handleConfigGet() {
     page += String(c.apPassword);
     page += F("'>");
 
+    page += F("<hr style='border-color:#334155;margin:18px 0'>");
+    page += F("<label>Current filter time constant &tau; (seconds, 1–600)</label>"
+              "<input type='number' name='estTau' min='1' max='600' step='1' value='");
+    page += String((int)configGetEstTau());
+    page += F("'><div style='font-size:.8em;color:#aaa;margin-top:4px'>"
+              "Low values (5–15s): fast response. "
+              "High values (60–120s): smooth time-remaining estimates. "
+              "Current alpha at 1s poll: ");
+    page += String(1.0f / (configGetEstTau() + 1.0f), 4);
+    page += F("</div>");
+
     page += F("<button type='submit'>Save to EEPROM</button>"
               "</form>"
               "<script>"
@@ -300,6 +311,14 @@ static void handleConfigSave() {
     configSetApEnabled(arg("apEnabled") == "1");
     configSetApSsid(arg("apSsid").c_str());
     configSetApPassword(arg("apPassword").c_str());
+
+    String tauStr = arg("estTau");
+    if (tauStr.length() > 0) {
+        float tau = tauStr.toFloat();
+        configSetEstTau(tau);
+        batEstSetTau(tau);   // apply immediately without reboot
+    }
+
     configSave();
     socLimiterApplyConfig();
     wifiApplyConfig();   // apply new WiFi mode immediately

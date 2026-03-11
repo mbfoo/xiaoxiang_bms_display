@@ -22,6 +22,9 @@ static void applyDefaults() {
     strncpy(s_cfg.apSsid,     CONFIG_AP_NAME, sizeof(s_cfg.apSsid)     - 1);
     strncpy(s_cfg.apPassword, CONFIG_AP_PASSWORD, sizeof(s_cfg.apPassword) - 1);
     s_cfg.backlightPct = 100;
+    if (s_cfg.estTauSeconds < 1.0f || s_cfg.estTauSeconds > 600.0f) {
+        s_cfg.estTauSeconds = 60.0f;   // default: 60 s
+    }
     Serial.println("[CFG] Defaults applied from config.h");
 }
 
@@ -80,8 +83,8 @@ bool        configGetSocLimitEnabled()     { return s_cfg.socLimitEnabled; }
 bool        configGetApEnabled()           { return s_cfg.apEnabled; }
 const char* configGetApSsid()              { return s_cfg.apSsid; }
 const char* configGetApPassword()          { return s_cfg.apPassword; }
-uint8_t configGetBacklight()               { return s_cfg.backlightPct; }
-
+uint8_t     configGetBacklight()           { return s_cfg.backlightPct; }
+float       configGetEstTau()              { return s_cfg.estTauSeconds; }
 
 void configSetWifiSsid(const char* v)      { strncpy(s_cfg.wifiSsid,      v, sizeof(s_cfg.wifiSsid)      - 1); s_cfg.wifiSsid     [sizeof(s_cfg.wifiSsid)     -1] = '\0'; }
 void configSetWifiPassword(const char* v)  { strncpy(s_cfg.wifiPassword,  v, sizeof(s_cfg.wifiPassword)  - 1); s_cfg.wifiPassword [sizeof(s_cfg.wifiPassword) -1] = '\0'; }
@@ -93,4 +96,5 @@ void configSetSocLimitEnabled(bool v)      { s_cfg.socLimitEnabled = v; }
 void configSetApEnabled(bool v)            { s_cfg.apEnabled       = v; }
 void configSetApSsid(const char* v)        { strncpy(s_cfg.apSsid,     v, sizeof(s_cfg.apSsid)     - 1); s_cfg.apSsid    [sizeof(s_cfg.apSsid)    -1] = '\0'; }
 void configSetApPassword(const char* v)    { strncpy(s_cfg.apPassword, v, sizeof(s_cfg.apPassword) - 1); s_cfg.apPassword[sizeof(s_cfg.apPassword)-1] = '\0'; }
-void    configSetBacklight(uint8_t v)      { s_cfg.backlightPct = (v < 10 ? 10 : v > 100 ? 100 : v); }
+void configSetBacklight(uint8_t v)         { s_cfg.backlightPct = (v < 10 ? 10 : v > 100 ? 100 : v); }
+void configSetEstTau(float t)              { if (t >= 1.0f && t <= 600.0f) s_cfg.estTauSeconds = t; }
