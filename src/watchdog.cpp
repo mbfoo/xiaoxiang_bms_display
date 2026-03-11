@@ -113,6 +113,7 @@ void watchdogTask() {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 uint32_t watchdogGetBmsDisconnectedMs() {
+    if (bmsIsSimulation()) return 0;
     if (bmsGetState() == BmsState::CONNECTED) return 0;
     return millis() - s_bmsDisconnectedMs;
 }
