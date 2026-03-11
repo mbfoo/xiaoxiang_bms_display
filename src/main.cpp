@@ -8,6 +8,7 @@
 #include "watchdog.h"
 #include "mqtt_client.h"
 #include "display.h"
+#include "history.h"
 
 void setup() {
     delay(5000);
@@ -26,6 +27,7 @@ void setup() {
     wifiInit();
 
     bmsInit(configGetBmsDeviceName(), 5000);   // device name fragment, poll interval ms
+    historyInit();
     batEstInit();         // uses default tau = BAT_EST_TAU_S (30 s)
     socLimiterInit();
     webServerInit();
@@ -38,6 +40,7 @@ void loop() {
     // wifiSetEnabled(true);
     wifiTask();   // non-blocking WiFi state machine
     bmsTask();   // non-blocking – drives all BMS BLE logic
+    historyTask();
     batEstTask();   // non-blocking, recalculates every BAT_EST_UPDATE_INTERVAL_MS
     socLimiterTask();   // evaluates every SOC_LIMITER_CHECK_INTERVAL_MS
     webServerTask();   // non-blocking handleClient()
@@ -53,6 +56,7 @@ void loop() {
         socLimiterPrint();
         watchdogPrint();
         mqttPrint();
+        historyPrint();
         lastPrint = millis();
         
         if (bmsIsDataValid()) {
