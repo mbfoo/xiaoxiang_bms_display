@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 #define CONFIG_MAGIC   0xBEEF
-#define CONFIG_VERSION 6   // bumped: AP mode fields added
+#define CONFIG_VERSION 7
 
 struct __attribute__((packed)) ConfigData {
     uint16_t magic;
@@ -17,6 +17,7 @@ struct __attribute__((packed)) ConfigData {
     bool     apEnabled;
     char     apSsid[32];
     char     apPassword[32];
+    uint8_t  backlightPct;
 };
 
 void configInit();
@@ -34,6 +35,8 @@ bool        configGetSocLimitEnabled();
 bool        configGetApEnabled();
 const char* configGetApSsid();
 const char* configGetApPassword();
+uint8_t     configGetBacklight();
+
 
 void configSetWifiSsid       (const char* v);
 void configSetWifiPassword   (const char* v);
@@ -45,3 +48,4 @@ void configSetSocLimitEnabled(bool v);
 void configSetApEnabled      (bool v);
 void configSetApSsid         (const char* v);
 void configSetApPassword     (const char* v);
+void configSetBacklight      (uint8_t v);

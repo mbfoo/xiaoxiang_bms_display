@@ -111,6 +111,9 @@ static lv_obj_t* s_infoApPass = nullptr;
 static lv_obj_t* s_infoApIp     = nullptr;
 
 
+static uint32_t s_blSavePendingMs = 0;   // 0 = nothing pending
+
+
 // ─────────────────────────────────────────────────────────────────────────────
 // LVGL driver callbacks  (identical to original)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -148,7 +151,10 @@ static void cbDischargeSwitch(lv_event_t* e) {
 }
 
 static void cbBacklightSlider(lv_event_t* e) {
-    lcdSetBacklight((uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)));
+    uint8_t val = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e));
+    lcdSetBacklight(val);
+    configSetBacklight(val);          // update RAM immediately
+    s_blSavePendingMs = millis();     // (re)start the 10 s debounce timer
 }
 
 static void cbApSwitch(lv_event_t* e) {
@@ -877,6 +883,12 @@ void displayInit() {
     Serial.printf("[DISP] Free heap before buildUi: %lu bytes\n",
                   (unsigned long)ESP.getFreeHeap());
     buildUi();
+
+    // restore saved backlight level
+    uint8_t bl = configGetBacklight();
+    lcdSetBacklight(bl);
+    lv_slider_set_value(s_sliderBl, bl, LV_ANIM_OFF);
+
     Serial.printf("[DISP] Free heap after buildUi:  %lu bytes\n",
                   (unsigned long)ESP.getFreeHeap());
 
@@ -887,6 +899,15 @@ void displayInit() {
 
 void displayTask() {
     lv_timer_handler();
+
+    // deferred backlight EEPROM save — 10 s after last slider movement
+    if (s_blSavePendingMs != 0 &&
+        (millis() - s_blSavePendingMs) >= 10000UL) {
+        s_blSavePendingMs = 0;
+        configSave();
+        Serial.println("[DISP] Backlight saved to EEPROM");
+    }
+
     uint32_t now = millis();
     if (s_forceRefresh || (now - s_lastRefreshMs >= DISPLAY_REFRESH_MS)) {
         s_lastRefreshMs = now;
@@ -897,5 +918,6 @@ void displayTask() {
         updateSettingsTab();
     }
 }
+
 
 void displayRefresh() { s_forceRefresh = true; }

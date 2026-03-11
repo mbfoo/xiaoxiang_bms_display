@@ -21,6 +21,7 @@ static void applyDefaults() {
     s_cfg.apEnabled = false;
     strncpy(s_cfg.apSsid,     CONFIG_AP_NAME, sizeof(s_cfg.apSsid)     - 1);
     strncpy(s_cfg.apPassword, CONFIG_AP_PASSWORD, sizeof(s_cfg.apPassword) - 1);
+    s_cfg.backlightPct = 100;
     Serial.println("[CFG] Defaults applied from config.h");
 }
 
@@ -55,15 +56,16 @@ void configSave() {
 
 void configPrint() {
     Serial.println("\n======== CONFIG ========");
-    Serial.printf("  WiFi SSID  : %s\n",  s_cfg.wifiSsid);
-    Serial.printf("  WiFi Pass  : %s\n",  s_cfg.wifiPassword);
-    Serial.printf("  BMS Name   : %s\n",  s_cfg.bmsDeviceName);
-    Serial.printf("  MQTT Server: %s\n",  s_cfg.mqttServer);
-    Serial.printf("  MQTT Topic : %s\n",  s_cfg.mqttTopic);
+    Serial.printf("  WiFi SSID  : %s\n",   s_cfg.wifiSsid);
+    Serial.printf("  WiFi Pass  : %s\n",   s_cfg.wifiPassword);
+    Serial.printf("  BMS Name   : %s\n",   s_cfg.bmsDeviceName);
+    Serial.printf("  MQTT Server: %s\n",   s_cfg.mqttServer);
+    Serial.printf("  MQTT Topic : %s\n",   s_cfg.mqttTopic);
     Serial.printf("  Max SOC    : %d%%\n", s_cfg.maxChargeSoc);
-    Serial.printf("  SOC Limit  : %s\n",  s_cfg.socLimitEnabled ? "ON" : "OFF");
-    Serial.printf("  AP Enabled : %s\n",  s_cfg.apEnabled       ? "ON" : "OFF");
-    Serial.printf("  AP SSID    : %s\n",  s_cfg.apSsid);
+    Serial.printf("  SOC Limit  : %s\n",   s_cfg.socLimitEnabled ? "ON" : "OFF");
+    Serial.printf("  AP Enabled : %s\n",   s_cfg.apEnabled       ? "ON" : "OFF");
+    Serial.printf("  AP SSID    : %s\n",   s_cfg.apSsid);
+    Serial.printf("  Backlight  : %d%%\n", s_cfg.backlightPct);
     Serial.println("========================\n");
 }
 
@@ -78,6 +80,8 @@ bool        configGetSocLimitEnabled()     { return s_cfg.socLimitEnabled; }
 bool        configGetApEnabled()           { return s_cfg.apEnabled; }
 const char* configGetApSsid()              { return s_cfg.apSsid; }
 const char* configGetApPassword()          { return s_cfg.apPassword; }
+uint8_t configGetBacklight()               { return s_cfg.backlightPct; }
+
 
 void configSetWifiSsid(const char* v)      { strncpy(s_cfg.wifiSsid,      v, sizeof(s_cfg.wifiSsid)      - 1); s_cfg.wifiSsid     [sizeof(s_cfg.wifiSsid)     -1] = '\0'; }
 void configSetWifiPassword(const char* v)  { strncpy(s_cfg.wifiPassword,  v, sizeof(s_cfg.wifiPassword)  - 1); s_cfg.wifiPassword [sizeof(s_cfg.wifiPassword) -1] = '\0'; }
@@ -89,3 +93,4 @@ void configSetSocLimitEnabled(bool v)      { s_cfg.socLimitEnabled = v; }
 void configSetApEnabled(bool v)            { s_cfg.apEnabled       = v; }
 void configSetApSsid(const char* v)        { strncpy(s_cfg.apSsid,     v, sizeof(s_cfg.apSsid)     - 1); s_cfg.apSsid    [sizeof(s_cfg.apSsid)    -1] = '\0'; }
 void configSetApPassword(const char* v)    { strncpy(s_cfg.apPassword, v, sizeof(s_cfg.apPassword) - 1); s_cfg.apPassword[sizeof(s_cfg.apPassword)-1] = '\0'; }
+void    configSetBacklight(uint8_t v)      { s_cfg.backlightPct = (v < 10 ? 10 : v > 100 ? 100 : v); }
