@@ -757,7 +757,7 @@ static void updateInfoTab() {
         lv_obj_set_style_text_color(s_infoWifi, C(COL_GREEN), LV_PART_MAIN);
     } else {
         lv_label_set_text(s_infoWifi, "disconnected");
-        lv_obj_set_style_text_color(s_infoWifi, C(COL_ORANGE), LV_PART_MAIN);
+        lv_obj_set_style_text_color(s_infoWifi, C(COL_RED), LV_PART_MAIN);
     }
 
     // MQTT

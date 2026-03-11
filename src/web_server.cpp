@@ -663,8 +663,14 @@ static void handleApiHistory() {
     uint32_t toSec   = nowSec;
     uint32_t fromSec = (nowSec > 300) ? nowSec - 300 : 0;
 
-    if (s_server.hasArg("from")) fromSec = (uint32_t)s_server.arg("from").toInt();
-    if (s_server.hasArg("to"))   toSec   = (uint32_t)s_server.arg("to").toInt();
+    if (s_server.hasArg("from")) {
+        int32_t v = (int32_t)s_server.arg("from").toInt();
+        fromSec = (v < 0) ? 0 : (uint32_t)v;
+    }
+    if (s_server.hasArg("to")) {
+        int32_t v = (int32_t)s_server.arg("to").toInt();
+        toSec = (v < 0) ? 0 : (uint32_t)v;
+    }
     if (toSec <= fromSec) toSec = fromSec + 1;
 
     // ── Tier selection ────────────────────────────────────────────────────────
