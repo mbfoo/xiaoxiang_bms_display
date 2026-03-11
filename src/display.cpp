@@ -101,6 +101,8 @@ static lv_obj_t* s_ddLimiterSoc = nullptr;
 static lv_obj_t* s_swCharge     = nullptr;
 static lv_obj_t* s_swDischarge  = nullptr;
 static lv_obj_t* s_sliderBl     = nullptr;
+static lv_obj_t* s_swSim = nullptr;
+
 
 // SET tab
 static lv_obj_t* s_swAp         = nullptr;
@@ -163,6 +165,11 @@ static void cbApSwitch(lv_event_t* e) {
     configSave();
     wifiApplyConfig();
     s_forceRefresh = true;
+}
+
+static void cbSimSwitch(lv_event_t* e) {
+    bool on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
+    bmsSetSimulation(on);
 }
 
 
@@ -518,6 +525,10 @@ static void buildUi() {
     // Row 4 – WiFi AP mode toggle
     lv_obj_t* row4 = makeSettingsRow(tabSet, 176, 44, "WiFi AP mode");
     s_swAp = makeSwitch(row4, 260, 9, cbApSwitch);
+
+    // Row – BMS Simulation
+    lv_obj_t* rowSim = makeSettingsRow(tabSet, 220, 44, "BMS Simulation");
+    s_swSim = makeSwitch(rowSim, 260, 9, cbSimSwitch);
 }
 
 
@@ -843,6 +854,10 @@ static void updateSettingsTab() {
     configGetApEnabled()
         ? lv_obj_add_state(s_swAp, LV_STATE_CHECKED)
         : lv_obj_clear_state(s_swAp, LV_STATE_CHECKED);
+
+    bmsIsSimulation()
+        ? lv_obj_add_state(s_swSim, LV_STATE_CHECKED)
+        : lv_obj_clear_state(s_swSim, LV_STATE_CHECKED);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

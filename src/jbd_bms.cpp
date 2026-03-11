@@ -61,7 +61,50 @@ static bool s_requestCells = false;
 static uint32_t s_basicReceivedMs = 0;   // when CMD_BASIC response arrived
 
 
+// ─── Simulation mode ──────────────────────────────────────────────────────────
+static bool     s_simEnabled     = false;
+static uint32_t s_simLastUpdateMs = 0;
+static float    s_simSoc          = 72.0f;   // start at 72 %
+static float    s_simCurrent      = -8.5f;   // discharging
+static float    s_simDir          = -1.0f;   // -1 = draining, +1 = charging
 
+static void simUpdate() {
+    uint32_t now = millis();
+    if (now - s_simLastUpdateMs < 2000) return;
+    s_simLastUpdateMs = now;
+
+    // Slowly drain or charge, bounce between 10 % and 95 %
+    s_simSoc += s_simDir * 0.3f;
+    if (s_simSoc <= 10.0f)  { s_simSoc = 10.0f;  s_simDir =  1.0f; s_simCurrent =  9.2f; }
+    if (s_simSoc >= 95.0f)  { s_simSoc = 95.0f;  s_simDir = -1.0f; s_simCurrent = -8.5f; }
+
+    float packV = 12.0f + (s_simSoc / 100.0f) * 4.2f;   // rough 4S pack
+
+    BmsBasicInfo& b = s_data.basic;
+    b.totalVoltage_V    = packV;
+    b.current_A         = s_simCurrent;
+    b.remainCapacity_Ah = 100.0f * (s_simSoc / 100.0f);
+    b.nominalCapacity_Ah= 100.0f;
+    b.cycleCount        = 42;
+    b.stateOfCharge_pct = (uint8_t)s_simSoc;
+    b.fetStatus         = 0x03;   // both FETs on
+    b.numCells          = 4;
+    b.numNTC            = 1;
+    b.temperature_C[0]  = 23.5f + sinf(now / 30000.0f) * 2.0f;
+    b.protectionStatus  = 0x0000;
+    b.valid             = true;
+
+    BmsCellData& c = s_data.cells;
+    c.cellCount = 4;
+    float baseCell = (packV / 4.0f) * 1000.0f;   // mV per cell
+    c.cellVoltage_mV[0] = (uint16_t)(baseCell + 3.0f);
+    c.cellVoltage_mV[1] = (uint16_t)(baseCell - 2.0f);
+    c.cellVoltage_mV[2] = (uint16_t)(baseCell + 1.0f);
+    c.cellVoltage_mV[3] = (uint16_t)(baseCell - 1.0f);
+    c.valid = true;
+
+    s_data.lastUpdateMs = now;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  BLE Callbacks
@@ -454,6 +497,12 @@ void bmsInit(const char* deviceName, uint32_t pollMs) {
 }
 
 void bmsTask() {
+    if (s_simEnabled) {
+        // ── Simulation mode – bypass all BLE logic ─
+        simUpdate();
+        return;
+    }
+
     switch (s_state) {
 
         case BmsState::SCANNING:
@@ -549,3 +598,25 @@ void bmsApplyFetState() {
         sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
     }
 }
+
+void bmsSetSimulation(bool enable) {
+    if (enable == s_simEnabled) return;
+    s_simEnabled = enable;
+    Serial.printf("[BMS] Simulation mode %s\n", enable ? "ON" : "OFF");
+
+    if (enable) {
+        // Freeze BLE state so the scan/connect loop stops running
+        if (s_state == BmsState::SCANNING || s_state == BmsState::CONNECTING) {
+            NimBLEDevice::getScan()->stop();
+        }
+        s_simLastUpdateMs = 0;   // trigger immediate first update
+        simUpdate();
+    } else {
+        // Clear sim data and restart BLE scan
+        memset(&s_data, 0, sizeof(s_data));
+        s_targetFound = false;
+        startScan();
+    }
+}
+
+bool bmsIsSimulation() { return s_simEnabled; }

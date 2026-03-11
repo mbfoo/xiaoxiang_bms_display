@@ -98,3 +98,8 @@ void bmsSetFets(bool chargeEnable, bool dischargeEnable);
 
 /** Re-applies the last requested FET state (useful after reconnect). */
 void bmsApplyFetState();
+
+/** Enable / disable simulation mode. When on, BLE is bypassed entirely and
+ *  synthetic data is injected every poll interval instead.            */
+void bmsSetSimulation(bool enable);
+bool bmsIsSimulation();
