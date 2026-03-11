@@ -146,10 +146,12 @@ static void cbLimiterSocDropdown(lv_event_t* e) {
 }
 
 static void cbChargeSwitch(lv_event_t* e) {
+    socLimiterSetManualOverride();
     bmsSetChargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static void cbDischargeSwitch(lv_event_t* e) {
+    socLimiterSetManualOverride();
     bmsSetDischargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
@@ -563,12 +565,24 @@ static void updateMainTab() {
         lv_obj_set_style_text_color(s_lblCurrentVal,
             cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_RED) : C(COL_TEXT),
             LV_PART_MAIN);
-        lv_label_set_text(s_lblCurrentDir,
-            cur > 0.5f  ? "Charging"    :
-            cur < -0.5f ? "Discharging" : "Idle");
-        lv_obj_set_style_text_color(s_lblCurrentDir,
-            cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_ORANGE) : C(COL_MUTED),
-            LV_PART_MAIN);
+        {
+            char dirBuf[32];
+            if (cur > 0.5f) {
+                if (configGetSocLimitEnabled() && !socLimiterIsManualOverride())
+                    snprintf(dirBuf, sizeof(dirBuf),
+                        "Charging (max %d%%)", socLimiterGetThreshold());
+                else
+                    snprintf(dirBuf, sizeof(dirBuf), "Charging");
+            } else if (cur < -0.5f) {
+                snprintf(dirBuf, sizeof(dirBuf), "Discharging");
+            } else {
+                snprintf(dirBuf, sizeof(dirBuf), "Idle");
+            }
+            lv_label_set_text(s_lblCurrentDir, dirBuf);
+            lv_obj_set_style_text_color(s_lblCurrentDir,
+                cur > 0.5f ? C(COL_GREEN) :
+                cur < -0.5f ? C(COL_ORANGE) : C(COL_MUTED), LV_PART_MAIN);
+        }
     } else {
         lv_label_set_text(s_lblCurrentVal, "-- A");
         lv_obj_set_style_text_color(s_lblCurrentVal, C(COL_MUTED), LV_PART_MAIN);

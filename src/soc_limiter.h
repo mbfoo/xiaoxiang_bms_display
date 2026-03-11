@@ -48,3 +48,8 @@ void socLimiterApplyConfig();
 
 /** Print current state to Serial. */
 void socLimiterPrint();
+
+// Called by any code that manually sets a FET (web UI, display)
+// Suspends the limiter until socLimiterApplyConfig() is called again.
+void socLimiterSetManualOverride();
+bool socLimiterIsManualOverride();

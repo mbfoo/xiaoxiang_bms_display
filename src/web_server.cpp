@@ -152,12 +152,14 @@ static void handleFetControl() {
     if (s_server.hasArg("charge")) {
         bool on = s_server.arg("charge") == "1";
         Serial.printf("[WEB] FET charge -> %s\n", on ? "ON" : "OFF");
+        socLimiterSetManualOverride();
         bmsSetChargeFet(on);
         changed = true;
     }
     if (s_server.hasArg("discharge")) {
         bool on = s_server.arg("discharge") == "1";
         Serial.printf("[WEB] FET discharge -> %s\n", on ? "ON" : "OFF");
+        socLimiterSetManualOverride();
         bmsSetDischargeFet(on);
         changed = true;
     }
