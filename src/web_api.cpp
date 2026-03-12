@@ -10,8 +10,11 @@
 #include "history.h"
 #include "history_sd.h"
 #include "display.h"
+#include "lcd_driver.h"
 
 static WebServer* s_srv = nullptr;  // back-pointer set in webApiRegisterRoutes()
+static bool s_screenshotPending = false;
+
 
 // ─── /api/status ─────────────────────────────────────────────────────────────
 
@@ -45,6 +48,26 @@ static void handleApiStatus() {
     serializeJson(doc, out);
     s_srv->send(200, "application/json", out);
 }
+
+static void handleApiScreenshot() {
+    lcdCaptureBegin();
+    lv_obj_invalidate(lv_scr_act());
+
+    uint32_t deadline = millis() + 3000;
+    while (!lcdCaptureIsDone() && millis() < deadline) {
+        lv_task_handler();
+        delay(5);
+    }
+
+    if (millis() >= deadline) {
+        s_srv->send(503, "text/plain", "Capture timeout");
+        return;
+    }
+
+    s_srv->sendHeader("Location", "/screenshot.bmp");
+    s_srv->send(302, "text/plain", "");
+}
+
 
 // ─── /api/config GET ─────────────────────────────────────────────────────────
 
@@ -390,4 +413,5 @@ void webApiRegisterRoutes(WebServer& server) {
     server.on("/api/config",       HTTP_GET,  handleApiConfigGet);
     server.on("/api/config/save",  HTTP_POST, handleApiConfigSave);
     server.on("/api/mqtt/publish", HTTP_POST, handleApiMqttPublish);
+    server.on("/api/screenshot",   HTTP_GET,  handleApiScreenshot);
 }

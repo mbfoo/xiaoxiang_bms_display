@@ -122,6 +122,7 @@ static uint32_t s_blSavePendingMs = 0;   // 0 = nothing pending
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void lvglFlush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* map) {
+    lcdCaptureFlushTile(area->x1, area->y1, area->x2, area->y2, (const uint16_t*)&map->full);
     lcdAddWindow(area->x1, area->y1, area->x2, area->y2, (uint16_t*)&map->full);
     lv_disp_flush_ready(drv);
 }
@@ -439,7 +440,7 @@ static void buildUi() {
 
     s_lblBmsStrip = lv_label_create(tabMain);
     lv_obj_set_pos(s_lblBmsStrip, 156, 131);
-    lv_obj_set_size(s_lblBmsStrip, 144, 14);
+    lv_obj_set_size(s_lblBmsStrip, 135, 14);
     lv_label_set_text(s_lblBmsStrip, "BMS --");
     lv_obj_set_style_text_align(s_lblBmsStrip, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     lv_obj_set_style_text_font(s_lblBmsStrip, &montserrat_12_1bpp, LV_PART_MAIN);
@@ -651,7 +652,7 @@ static void updateMainTab() {
 
     const char* bmsText;
     if (simulation) {
-        bmsText = "BMS offline"; 
+        bmsText = "Simulation"; 
     } else {
         switch (bs) {
             case BmsState::CONNECTED:    bmsText = "OK";       break;

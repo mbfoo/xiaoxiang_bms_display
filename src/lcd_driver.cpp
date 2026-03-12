@@ -7,6 +7,7 @@
 #include "lcd_driver.h"
 #include <Arduino.h>
 #include <SPI.h>
+#include <SD.h>
 
 // ─── Pins ─────────────────────────────────────────────────────────────────────
 #define LCD_MOSI      2
@@ -22,6 +23,15 @@
 #define LCD_NATIVE_W   172
 #define LCD_OFFSET_X    34
 #define SPI_FREQ    80000000
+
+#define CAP_W LCD_WIDTH   // 320
+#define CAP_H LCD_HEIGHT  // 172
+
+
+static File    s_capFile;
+static bool    s_capturing    = false;
+static bool    s_captureDone  = false;
+static uint8_t s_rowsDone[CAP_H]; // 1 byte per row, 172 bytes total
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -141,4 +151,100 @@ void lcdInit() {
     lcd_writeCmd(0x29);           // display ON
 
     Serial.println("[LCD] ST7789 init OK");
+}
+
+
+/* screenshot capture */
+static void writeU32LE(File& f, uint32_t v) {
+    f.write((uint8_t*)&v, 4);
+}
+static void writeU16LE(File& f, uint16_t v) {
+    f.write((uint8_t*)&v, 2);
+}
+
+void lcdCaptureBegin() {
+    SD.remove("/data/screenshot.bmp");
+    s_capFile = SD.open("/data/screenshot.bmp", FILE_WRITE);
+    if (!s_capFile) { Serial.println("[CAP] SD open failed"); return; }
+
+    memset(s_rowsDone, 0, sizeof(s_rowsDone));
+    s_captureDone = false;
+
+    uint32_t rowBytes  = CAP_W * 3;
+    uint32_t imageSize = rowBytes * CAP_H;
+    uint32_t fileSize  = 54 + imageSize;
+    int32_t  negH      = -(int32_t)CAP_H;   // top-down BMP
+
+    // BITMAPFILEHEADER
+    s_capFile.write((uint8_t*)"BM", 2);
+    writeU32LE(s_capFile, fileSize);
+    writeU16LE(s_capFile, 0); writeU16LE(s_capFile, 0); // reserved
+    writeU32LE(s_capFile, 54);  // pixel data offset
+    // BITMAPINFOHEADER
+    writeU32LE(s_capFile, 40);  // header size
+    writeU32LE(s_capFile, CAP_W);
+    s_capFile.write((uint8_t*)&negH, 4);
+    writeU16LE(s_capFile, 1);   // planes
+    writeU16LE(s_capFile, 24);  // bpp
+    writeU32LE(s_capFile, 0);   // compression (none)
+    writeU32LE(s_capFile, imageSize);
+    writeU32LE(s_capFile, 2835); writeU32LE(s_capFile, 2835); // ppm
+    writeU32LE(s_capFile, 0);   writeU32LE(s_capFile, 0);
+
+    // Pre-fill file to full size so we can seek + overwrite tiles
+    uint8_t zero[64] = {};
+    for (uint32_t i = 0; i < imageSize; i += 64)
+        s_capFile.write(zero, min((uint32_t)64, imageSize - i));
+
+    s_capturing = true;
+    Serial.printf("[CAP] Capture started → %s (%lu bytes)\n", "screenshot.bmp", fileSize);
+}
+
+void lcdCaptureFlushTile(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2,
+                          const uint16_t* src) {
+    if (!s_capturing || !s_capFile) return;
+
+    uint8_t row[CAP_W * 3];
+    for (uint16_t y = y1; y <= y2; y++) {
+        const uint16_t* srcRow = src + (y - y1) * (x2 - x1 + 1);
+
+        // Build RGB888 row — only fill the tile columns, rest stays zero
+        for (uint16_t x = x1; x <= x2; x++) {
+            uint16_t p = srcRow[x - x1];
+
+            // Undo LVGL's byte swap to get standard RGB565:
+            // LVGL stores: high=GGGBBBBB  low=RRRRRGGG
+            // After swap:  high=RRRRRGGG  low=GGGBBBBB  ← standard
+            p = (p << 8) | (p >> 8);
+
+            // BMP on disk is BGR888:
+            row[x*3+0] = ( p        & 0x1F) << 3;  // B
+            row[x*3+1] = ((p >>  5) & 0x3F) << 2;  // G
+            row[x*3+2] = ((p >> 11) & 0x1F) << 3;  // R
+        }
+
+        // Seek to correct row position in BMP pixel data
+        uint32_t pos = 54 + (uint32_t)y * CAP_W * 3;
+        s_capFile.seek(pos + x1 * 3);
+        s_capFile.write(&row[x1 * 3], (x2 - x1 + 1) * 3);
+
+        s_rowsDone[y] = 1;
+    }
+
+    // Check if all rows received
+    bool done = true;
+    for (uint16_t y = 0; y < CAP_H; y++) {
+        if (!s_rowsDone[y]) { done = false; break; }
+    }
+    if (done) {
+        s_capFile.close();
+        s_capturing   = false;
+        s_captureDone = true;
+        Serial.println("[CAP] Capture complete");
+    }
+}
+
+bool lcdCaptureIsDone() {
+    if (s_captureDone) { s_captureDone = false; return true; }
+    return false;
 }
