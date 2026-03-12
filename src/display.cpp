@@ -54,7 +54,7 @@ static bool               s_forceRefresh  = false;
 #define COL_BG      0x0F172A
 #define COL_CARD    0x1E293B
 #define COL_BORDER  0x334155
-#define COL_TEXT    0xF1F5F9
+#define COL_TEXT    0xCED2D6
 #define COL_MUTED   0xCBD5E1
 #define COL_ACCENT  0x38BDF8
 #define COL_GREEN   0x22C55E
@@ -369,13 +369,13 @@ static void buildUi() {
     lv_label_set_text(s_lblSocVal, "--%");
     lv_obj_set_style_text_font(s_lblSocVal, &montserrat_36_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblSocVal, C(COL_TEXT), LV_PART_MAIN);
-    lv_obj_align_to(s_lblSocVal, s_arcSoc, LV_ALIGN_CENTER, 0, -6);
+    lv_obj_align_to(s_lblSocVal, s_arcSoc, LV_ALIGN_CENTER, 0, -40);
 
-    lv_obj_t* lblSocSub = lv_label_create(tabMain);
-    lv_label_set_text(lblSocSub, "State of Charge");
-    lv_obj_set_style_text_font(lblSocSub, &montserrat_12_1bpp, LV_PART_MAIN);
-    lv_obj_set_style_text_color(lblSocSub, C(COL_MUTED), LV_PART_MAIN);
-    lv_obj_align_to(lblSocSub, s_arcSoc, LV_ALIGN_CENTER, 0, 24);
+    // lv_obj_t* lblSocSub = lv_label_create(tabMain);
+    // lv_label_set_text(lblSocSub, "State of Charge");
+    // lv_obj_set_style_text_font(lblSocSub, &montserrat_12_1bpp, LV_PART_MAIN);
+    // lv_obj_set_style_text_color(lblSocSub, C(COL_MUTED), LV_PART_MAIN);
+    // lv_obj_align_to(lblSocSub, s_arcSoc, LV_ALIGN_CENTER, 0, 24);
 
     // Vertical divider
     static lv_point_t divPts[] = {{0, 4}, {0, 136}};
@@ -391,6 +391,7 @@ static void buildUi() {
     lv_obj_set_size(s_lblCurrentVal, 166, 44);
     lv_label_set_text(s_lblCurrentVal, "-- A");
     lv_label_set_long_mode(s_lblCurrentVal, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(s_lblCurrentVal, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_text_font(s_lblCurrentVal, &montserrat_36_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblCurrentVal, C(COL_MUTED), LV_PART_MAIN);
 
@@ -398,6 +399,7 @@ static void buildUi() {
     lv_obj_set_pos(s_lblCurrentDir, 150, 58);
     lv_obj_set_size(s_lblCurrentDir, 166, 20);
     lv_label_set_text(s_lblCurrentDir, "No data");
+    lv_obj_set_style_text_align(s_lblCurrentDir, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_text_font(s_lblCurrentDir, &montserrat_16_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblCurrentDir, C(COL_MUTED), LV_PART_MAIN);
 
@@ -413,6 +415,7 @@ static void buildUi() {
     lv_obj_set_pos(s_lblTimeLabel, 150, 90);
     lv_obj_set_size(s_lblTimeLabel, 166, 18);
     lv_label_set_text(s_lblTimeLabel, "Time remaining");
+    lv_obj_set_style_text_align(s_lblTimeLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_text_font(s_lblTimeLabel, &montserrat_14_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblTimeLabel, C(COL_MUTED), LV_PART_MAIN);
 
@@ -420,13 +423,14 @@ static void buildUi() {
     lv_obj_set_pos(s_lblTimeValue, 150, 110);
     lv_obj_set_size(s_lblTimeValue, 166, 26);
     lv_label_set_text(s_lblTimeValue, "--");
+    lv_obj_set_style_text_align(s_lblTimeValue, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_text_font(s_lblTimeValue, &montserrat_20_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblTimeValue, C(COL_TEXT), LV_PART_MAIN);
 
     // BMS-only status indicator (bottom-right, no WiFi/MQTT)
     s_dotBms = lv_obj_create(tabMain);
     lv_obj_set_size(s_dotBms, 8, 8);
-    lv_obj_set_pos(s_dotBms, 150, 134);
+    lv_obj_set_pos(s_dotBms, 300, 134);
     lv_obj_set_style_radius(s_dotBms, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_border_width(s_dotBms, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_dotBms, C(COL_BORDER), LV_PART_MAIN);
@@ -434,9 +438,10 @@ static void buildUi() {
     lv_obj_clear_flag(s_dotBms, LV_OBJ_FLAG_SCROLLABLE);
 
     s_lblBmsStrip = lv_label_create(tabMain);
-    lv_obj_set_pos(s_lblBmsStrip, 162, 131);
-    lv_obj_set_size(s_lblBmsStrip, 154, 14);
+    lv_obj_set_pos(s_lblBmsStrip, 156, 131);
+    lv_obj_set_size(s_lblBmsStrip, 144, 14);
     lv_label_set_text(s_lblBmsStrip, "BMS --");
+    lv_obj_set_style_text_align(s_lblBmsStrip, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     lv_obj_set_style_text_font(s_lblBmsStrip, &montserrat_12_1bpp, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_lblBmsStrip, C(COL_MUTED), LV_PART_MAIN);
 
@@ -502,8 +507,8 @@ static void buildUi() {
     lv_obj_t* row0 = makeSettingsRow(tabSet, 0, 54, "SOC Limiter");
     s_swLimiter = makeSwitch(row0, 168, 14, cbLimiterSwitch);
     s_ddLimiterSoc = lv_dropdown_create(row0);
-    lv_obj_set_pos(s_ddLimiterSoc, 228, 14);
-    lv_obj_set_size(s_ddLimiterSoc, 84, 26);
+    lv_obj_set_pos(s_ddLimiterSoc, 228, 10);
+    lv_obj_set_size(s_ddLimiterSoc, 84, 40);
     lv_dropdown_set_options(s_ddLimiterSoc, "100%\n95%\n90%\n85%\n80%");
     lv_dropdown_set_selected(s_ddLimiterSoc, 2);
     lv_obj_set_style_bg_color(s_ddLimiterSoc, C(COL_CARD), LV_PART_MAIN);
@@ -523,8 +528,8 @@ static void buildUi() {
     // Row 3 – Backlight slider
     lv_obj_t* row3 = makeSettingsRow(tabSet, 162, 54, "Backlight");
     s_sliderBl = lv_slider_create(row3);
-    lv_obj_set_pos(s_sliderBl, 116, 17);
-    lv_obj_set_size(s_sliderBl, 170, 20);
+    lv_obj_set_pos(s_sliderBl, 136, 17);
+    lv_obj_set_size(s_sliderBl, 150, 20);
     lv_slider_set_range(s_sliderBl, 10, 100);
     lv_slider_set_value(s_sliderBl, 100, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_sliderBl, C(COL_BORDER), LV_PART_MAIN);
@@ -537,8 +542,8 @@ static void buildUi() {
     // Row 4 – Display timeout
     lv_obj_t* row4 = makeSettingsRow(tabSet, 216, 54, "Screen off");
     s_ddTimeout = lv_dropdown_create(row4);
-    lv_obj_set_pos(s_ddTimeout, 116, 14);
-    lv_obj_set_size(s_ddTimeout, 196, 26);
+    lv_obj_set_pos(s_ddTimeout, 212, 10);
+    lv_obj_set_size(s_ddTimeout, 100, 40);
     lv_dropdown_set_options(s_ddTimeout, "Never\n1 min\n10 min\n1 hour\n24 hours");
     lv_dropdown_set_selected(s_ddTimeout, 2);
     lv_obj_set_style_bg_color(s_ddTimeout, C(COL_CARD), LV_PART_MAIN);
@@ -593,7 +598,7 @@ static void updateMainTab() {
             if (cur > 0.5f) {
                 if (configGetSocLimitEnabled() && !socLimiterIsManualOverride())
                     snprintf(dirBuf, sizeof(dirBuf),
-                        "Charging (max %d%%)", socLimiterGetThreshold());
+                        "Charging to %d%%", socLimiterGetThreshold());
                 else
                     snprintf(dirBuf, sizeof(dirBuf), "Charging");
             } else if (cur < -0.5f) {
@@ -636,18 +641,24 @@ static void updateMainTab() {
 
     // Status strip: BMS dot + text
     BmsState bs = bmsGetState();
-    lv_color_t dotCol = (bs == BmsState::CONNECTED)    ? C(COL_GREEN)
+    bool simulation = bmsIsSimulation();
+    lv_color_t dotCol = (simulation == true)           ? C(COL_GREEN)
+                      : (bs == BmsState::CONNECTED)    ? C(COL_GREEN)
                       : (bs == BmsState::DISCONNECTED)  ? C(COL_RED)
                       : C(COL_ORANGE);
     lv_obj_set_style_bg_color(s_dotBms, dotCol, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_dotBms, LV_OPA_COVER, LV_PART_MAIN);
 
     const char* bmsText;
-    switch (bs) {
-        case BmsState::CONNECTED:    bmsText = "BMS OK";       break;
-        case BmsState::CONNECTING:   bmsText = "BMS conn...";  break;
-        case BmsState::SCANNING:     bmsText = "BMS scan...";  break;
-        default:                     bmsText = "BMS offline";  break;
+    if (simulation) {
+        bmsText = "BMS offline"; 
+    } else {
+        switch (bs) {
+            case BmsState::CONNECTED:    bmsText = "OK";       break;
+            case BmsState::CONNECTING:   bmsText = "BMS conn...";  break;
+            case BmsState::SCANNING:     bmsText = "BMS scan...";  break;
+            default:                     bmsText = "BMS offline"; break;
+        }
     }
     lv_label_set_text(s_lblBmsStrip, bmsText);
     lv_obj_set_style_text_color(s_lblBmsStrip, dotCol, LV_PART_MAIN);
