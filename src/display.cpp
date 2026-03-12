@@ -246,7 +246,7 @@ static lv_obj_t* makeSettingsRow(lv_obj_t* parent, lv_coord_t y,
     lv_obj_set_pos(lbl, 12, (h - 20) / 2);
     lv_label_set_text(lbl, label);
     lv_obj_set_style_text_color(lbl, C(COL_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl, &montserrat_16_1bpp, LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl, &montserrat_20_1bpp, LV_PART_MAIN);
     return row;
 }
 
@@ -499,13 +499,13 @@ static void buildUi() {
     lv_obj_set_scroll_dir(tabSet, LV_DIR_VER);
 
     // Row 0 – SOC limiter toggle + target dropdown
-    lv_obj_t* row0 = makeSettingsRow(tabSet, 0, 44, "SOC Limiter");
-    s_swLimiter = makeSwitch(row0, 168, 9, cbLimiterSwitch);
+    lv_obj_t* row0 = makeSettingsRow(tabSet, 0, 54, "SOC Limiter");
+    s_swLimiter = makeSwitch(row0, 168, 14, cbLimiterSwitch);
     s_ddLimiterSoc = lv_dropdown_create(row0);
-    lv_obj_set_pos(s_ddLimiterSoc, 228, 9);
-    lv_obj_set_size(s_ddLimiterSoc, 84, 26);       // right edge 312 ✓
+    lv_obj_set_pos(s_ddLimiterSoc, 228, 14);
+    lv_obj_set_size(s_ddLimiterSoc, 84, 26);
     lv_dropdown_set_options(s_ddLimiterSoc, "100%\n95%\n90%\n85%\n80%");
-    lv_dropdown_set_selected(s_ddLimiterSoc, 2);    // default 90%
+    lv_dropdown_set_selected(s_ddLimiterSoc, 2);
     lv_obj_set_style_bg_color(s_ddLimiterSoc, C(COL_CARD), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_ddLimiterSoc, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_ddLimiterSoc, C(COL_TEXT), LV_PART_MAIN);
@@ -513,18 +513,18 @@ static void buildUi() {
     lv_obj_add_event_cb(s_ddLimiterSoc, cbLimiterSocDropdown, LV_EVENT_VALUE_CHANGED, nullptr);
 
     // Row 1 – Charge FET
-    lv_obj_t* row1 = makeSettingsRow(tabSet, 44, 44, "Charge FET");
-    s_swCharge = makeSwitch(row1, 260, 9, cbChargeSwitch);
+    lv_obj_t* row1 = makeSettingsRow(tabSet, 54, 54, "Charge FET");
+    s_swCharge = makeSwitch(row1, 260, 14, cbChargeSwitch);
 
     // Row 2 – Discharge FET
-    lv_obj_t* row2 = makeSettingsRow(tabSet, 88, 44, "Discharge FET");
-    s_swDischarge = makeSwitch(row2, 260, 9, cbDischargeSwitch);
+    lv_obj_t* row2 = makeSettingsRow(tabSet, 108, 54, "Discharge FET");
+    s_swDischarge = makeSwitch(row2, 260, 14, cbDischargeSwitch);
 
-    // Row 3 – Backlight slider (no percentage label)
-    lv_obj_t* row3 = makeSettingsRow(tabSet, 132, 44, "Backlight");
+    // Row 3 – Backlight slider
+    lv_obj_t* row3 = makeSettingsRow(tabSet, 162, 54, "Backlight");
     s_sliderBl = lv_slider_create(row3);
-    lv_obj_set_pos(s_sliderBl, 116, 12);
-    lv_obj_set_size(s_sliderBl, 170, 20);          // right edge 312 ✓
+    lv_obj_set_pos(s_sliderBl, 116, 17);
+    lv_obj_set_size(s_sliderBl, 170, 20);
     lv_slider_set_range(s_sliderBl, 10, 100);
     lv_slider_set_value(s_sliderBl, 100, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_sliderBl, C(COL_BORDER), LV_PART_MAIN);
@@ -535,25 +535,26 @@ static void buildUi() {
     lv_obj_add_event_cb(s_sliderBl, cbBacklightSlider, LV_EVENT_VALUE_CHANGED, nullptr);
 
     // Row 4 – Display timeout
-    lv_obj_t* row4 = makeSettingsRow(tabSet, 176, 44, "Screen off");
+    lv_obj_t* row4 = makeSettingsRow(tabSet, 216, 54, "Screen off");
     s_ddTimeout = lv_dropdown_create(row4);
-    lv_obj_set_pos(s_ddTimeout, 116, 9);
+    lv_obj_set_pos(s_ddTimeout, 116, 14);
     lv_obj_set_size(s_ddTimeout, 196, 26);
     lv_dropdown_set_options(s_ddTimeout, "Never\n1 min\n10 min\n1 hour\n24 hours");
-    lv_dropdown_set_selected(s_ddTimeout, 2);  // default 10 min
+    lv_dropdown_set_selected(s_ddTimeout, 2);
     lv_obj_set_style_bg_color(s_ddTimeout, C(COL_CARD), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_ddTimeout, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_ddTimeout, C(COL_TEXT), LV_PART_MAIN);
     lv_obj_set_style_border_color(s_ddTimeout, C(COL_BORDER), LV_PART_MAIN);
     lv_obj_add_event_cb(s_ddTimeout, cbTimeoutDropdown, LV_EVENT_VALUE_CHANGED, nullptr);
 
-    // Row 5 – WiFi AP mode  (was row4 at y=176 → shift to y=220)
-    lv_obj_t* row5 = makeSettingsRow(tabSet, 220, 44, "WiFi AP mode");
-    s_swAp = makeSwitch(row5, 260, 9, cbApSwitch);
+    // Row 5 – WiFi AP mode
+    lv_obj_t* row5 = makeSettingsRow(tabSet, 270, 54, "WiFi AP mode");
+    s_swAp = makeSwitch(row5, 260, 14, cbApSwitch);
 
-    // Row 6 – BMS Simulation  (was y=220 → shift to y=264)
-    lv_obj_t* rowSim = makeSettingsRow(tabSet, 264, 44, "BMS Simulation");
-    s_swSim = makeSwitch(rowSim, 260, 9, cbSimSwitch);
+    // Row 6 – BMS Simulation
+    lv_obj_t* rowSim = makeSettingsRow(tabSet, 324, 54, "BMS Simulation");
+    s_swSim = makeSwitch(rowSim, 260, 14, cbSimSwitch);
+
 }
 
 
