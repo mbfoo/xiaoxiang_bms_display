@@ -7,7 +7,7 @@
 #define SD_SPEED_HZ         4000000UL    // 4 MHz – conservative for shared bus
 #define HIST_FILE_PATH      "/bms_hist.bin"
 #define HIST_FILE_MAGIC     0xBEEFCAFEUL
-#define HIST_FILE_VERSION   2
+#define HIST_FILE_VERSION   3
 #define SAVE_INTERVAL_MS    (10UL * 60UL * 1000UL)   // 10 minutes
 
 // ─── File layout ─────────────────────────────────────────────────────────────

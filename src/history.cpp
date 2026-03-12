@@ -123,6 +123,7 @@ void historyTask() {
     const BmsCellData& cells = bmsGetData().cells;
     for (uint8_t i = 0; i < 4; i++)
         pt.cell_mV[i] = (i < cells.cellCount) ? cells.cellVoltage_mV[i] : 0;
+    pt.voltage_mV = (uint16_t)(bmsGetData().basic.totalVoltage_V * 1000.0f);
 
     // ── Push to tier 0 ────────────────────────────────────────────────────────
     ringPush(s_rings[0], pt);
@@ -248,13 +249,13 @@ void historyPrint() {
         uint16_t got = ringReadNewest(s_rings[t], tmp, 3);
         for (uint16_t i = 0; i < got; i++) {
             Serial.printf("    [newest-%u]  t=%us  soc=%u%%  cur=%.2fA"
-                          "  cells=[%u,%u,%u,%u]mV\n",
+              "  cells=[%u,%u,%u,%u]mV  pack=%.3fV\n",
                 (unsigned)(got - 1 - i),
-                tmp[i].ts,
-                tmp[i].soc,
+                tmp[i].ts, tmp[i].soc,
                 tmp[i].current_cA / 100.0f,
                 tmp[i].cell_mV[0], tmp[i].cell_mV[1],
-                tmp[i].cell_mV[2], tmp[i].cell_mV[3]);
+                tmp[i].cell_mV[2], tmp[i].cell_mV[3],
+                tmp[i].voltage_mV / 1000.0f);
         }
     }
     Serial.printf("  oldest ts: %us  newest ts: %us\n",

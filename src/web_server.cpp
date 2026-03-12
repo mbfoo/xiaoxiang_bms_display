@@ -712,13 +712,14 @@ static void handleApiHistory() {
 
         if (pt.ts < fromSec || pt.ts > toSec) continue;
 
-        char buf[100];
+        char buf[112];
         snprintf(buf, sizeof(buf),
-            "%s{\"t\":%lu,\"s\":%u,\"c\":%d,\"v\":[%u,%u,%u,%u]}",
-            firstPoint ? "" : ",",
-            pt.ts, pt.soc, (int)pt.current_cA,
-            pt.cell_mV[0], pt.cell_mV[1],
-            pt.cell_mV[2], pt.cell_mV[3]);
+          "%s{\"t\":%lu,\"s\":%u,\"c\":%d,\"v\":[%u,%u,%u,%u],\"u\":%u}",
+          firstPoint ? "" : ",",
+          pt.ts, pt.soc, (int)pt.current_cA,
+          pt.cell_mV[0], pt.cell_mV[1],
+          pt.cell_mV[2], pt.cell_mV[3],
+          pt.voltage_mV);
 
         s_server.sendContent(buf);
         firstPoint = false;
@@ -877,7 +878,8 @@ function mapPoints(pts) {
   return {
     soc: pts.map(p => ({x: p.t, y: p.s})),
     cur: pts.map(p => ({x: p.t, y: p.c / 100})),
-    c:   [0,1,2,3].map(i => pts.map(p => ({x: p.t, y: p.v[i] || null})))
+    c:   [0,1,2,3].map(i => pts.map(p => ({x: p.t, y: p.v[i] || null}))),
+    u:   pts.map(p => ({x: p.t, y: p.u ? p.u / 1000 : null}))
   };
 }
 
@@ -909,7 +911,8 @@ async function loadRange(from, to, winSec) {
     } else {
       chart.data.datasets[0].data = m.soc;
       chart.data.datasets[1].data = m.cur;
-      [0,1,2,3].forEach(i => chart.data.datasets[2+i].data = m.c[i]);
+      chart.data.datasets[2].data = m.u;
+      [0,1,2,3].forEach(i => chart.data.datasets[3+i].data = m.c[i]);
       chart.options.scales.x.min = xmin;
       chart.options.scales.x.max = xmax;
       chart.update('none');
@@ -939,7 +942,8 @@ async function doLiveUpdate() {
     const m = mapPoints(pts);
     chart.data.datasets[0].data.push(...m.soc);
     chart.data.datasets[1].data.push(...m.cur);
-    [0,1,2,3].forEach(i => chart.data.datasets[2+i].data.push(...m.c[i]));
+    chart.data.datasets[2].data.push(...m.u);
+    [0,1,2,3].forEach(i => chart.data.datasets[3+i].data.push(...m.c[i]));
     chart.options.scales.x.max = nowSec;
     chart.update('none');
     updateInfo(data);
@@ -956,15 +960,18 @@ function buildChart(m, xmin, xmax) {
   chart = new Chart(ctx, {
     type: 'line',
     data: { datasets: [
-      {...base, label:'SOC %',    data:m.soc,    yAxisID:'yS',
+      {...base, label:'SOC %',     data:m.soc, yAxisID:'yS',
                 borderColor:'#22C55E', fill:true, backgroundColor:'#22C55E15'},
-      {...base, label:'Current A',data:m.cur,    yAxisID:'yC',
+      {...base, label:'Current A', data:m.cur, yAxisID:'yC',
                 borderColor:'#38BDF8', fill:false},
+      {...base, label:'Voltage V', data:m.u,   yAxisID:'yU',
+                borderColor:'#E879F9', fill:false, borderWidth:1.5,
+                hidden: true},
       ...[0,1,2,3].map(i => ({
         ...base, label:`Cell ${i+1}`, data:m.c[i], yAxisID:'yV',
         borderColor:CELL_COLORS[i], borderWidth:1,
-        hidden: true    // ← hidden by default, tap legend to show
-        }))
+        hidden: true
+      }))
     ]},
     options: {
       responsive: true,
@@ -991,6 +998,14 @@ function buildChart(m, xmin, xmax) {
                   callback:v=>v.toFixed(1) },
           grid: { drawOnChartArea:false }
         },
+        yU: {
+          type:'linear', position:'right',
+          display: 'auto',
+          title:{ display:true, text:'V', color:'#E879F9', font:{size:10} },
+          ticks:{ color:'#E879F9', maxTicksLimit:5,
+                  callback: v => v.toFixed(2) },
+          grid: { drawOnChartArea:false }
+        },
         yV: {
           type:'linear', position:'right',
           display: 'auto',
@@ -1014,8 +1029,8 @@ function buildChart(m, xmin, xmax) {
               const v = item.parsed.y;
               if (v === null) return null;
               switch(item.datasetIndex) {
-                case 0: return ` SOC: ${v.toFixed(0)}%`;
                 case 1: return ` Current: ${v.toFixed(2)} A`;
+                case 2: return ` Voltage: ${v.toFixed(3)} V`;
                 default:return ` ${item.dataset.label}: ${v} mV`;
               }
             }

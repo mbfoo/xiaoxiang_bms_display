@@ -14,12 +14,13 @@
 #define HISTORY_T2_CAPACITY     1008    // 10min × 1008 = 7 days
 
 // ─── Data point ───────────────────────────────────────────────────────────────
-// 15 bytes packed — 2808 total points × 15 = ~42 KB static RAM
+// 17 bytes packed — 2808 total points × 17 = ~47 KB static RAM
 struct __attribute__((packed)) HistoryPoint {
     uint32_t ts;            // seconds since boot
     uint8_t  soc;           // 0–100 %
     int16_t  current_cA;    // current × 100  (÷100.0f = Amps)
     uint16_t cell_mV[4];    // individual cell voltages in mV
+    uint16_t voltage_mV;
 };
 
 // ─── Public API ───────────────────────────────────────────────────────────────
