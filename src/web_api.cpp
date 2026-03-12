@@ -9,6 +9,7 @@
 #include <ArduinoJson.h>
 #include "history.h"
 #include "history_sd.h"
+#include "display.h"
 
 static WebServer* s_srv = nullptr;  // back-pointer set in webApiRegisterRoutes()
 
@@ -66,6 +67,9 @@ static void handleApiConfigGet() {
     doc["socLimit"]["socLimitMax"]  = configGetMaxChargeSoc();
 
     doc["estimator"]["tau"] = configGetEstTau();
+
+    doc["display"]["backlight"] = configGetBacklight();
+    doc["display"]["timeout"]   = configGetDisplayTimeout();
 
     String out;
     serializeJson(doc, out);
@@ -125,6 +129,10 @@ static void handleApiConfigSave() {
         batEstSetTau(tau);
     }
 
+    // display
+    String dto = arg("displayTimeout");
+    if (dto.length() > 0) configSetDisplayTimeout((uint16_t)dto.toInt());
+
     configSave();
     socLimiterApplyConfig();
 
@@ -140,6 +148,8 @@ static void handleApiConfigSave() {
 
     if (wifiChanged) wifiApplyConfig();
     if (mqttChanged) mqttApplyConfig();
+
+    displayApplyConfig();
 
     s_srv->send(200, "text/plain", "OK");
     Serial.printf("[API] Config saved (wifi=%d mqtt=%d)\n", wifiChanged, mqttChanged);

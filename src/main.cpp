@@ -10,6 +10,8 @@
 #include "display.h"
 #include "history.h"
 #include "history_sd.h"
+#include "display_timeout.h"
+
 
 void setup() {
     delay(5000);
@@ -36,6 +38,8 @@ void setup() {
     socLimiterInit();
     webServerInit();
     mqttInit();
+    displayTimeoutInit();
+
 }
 
 void loop() {
@@ -51,6 +55,8 @@ void loop() {
     webServerTask();   // non-blocking handleClient()
     mqttTask();
     displayTask();    // refreshes every 1 s, non-blocking
+    displayTimeoutTask();
+
 
     // ── Example: consume BMS data from another module ────────────────────────
     static uint32_t lastPrint = 0;

@@ -11,3 +11,4 @@ LV_FONT_DECLARE(montserrat_36_1bpp);
 void displayInit();   // call once from setup()
 void displayTask();   // call every loop() – non-blocking
 void displayRefresh();
+void displayApplyConfig();

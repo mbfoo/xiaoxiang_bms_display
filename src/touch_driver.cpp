@@ -9,6 +9,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include "esp_lcd_touch_axs5106l.h"
+#include "display_timeout.h"
 
 // ─── Pins ─────────────────────────────────────────────────────────────────────
 #define TOUCH_SDA   18
@@ -36,22 +37,23 @@ void touchInit() {
 }
 
 void lvglTouchRead(lv_indev_drv_t* drv, lv_indev_data_t* data) {
-    if (!s_available) {
-        data->state = LV_INDEV_STATE_REL;
-        return;
-    }
+    if (!s_available) { data->state = LV_INDEV_STATE_REL; return; }
 
     touch_data_t td;
     bsp_touch_read();
     bool pressed = bsp_touch_get_coordinates(&td);
 
     if (pressed) {
-        s_lastX       = td.coords[0].x;
-        s_lastY       = td.coords[0].y;
+        s_lastX = td.coords[0].x;
+        s_lastY = td.coords[0].y;
+        Serial.printf("[TOUCH] x=%d y=%d\n", s_lastX, s_lastY);
+
+        bool wasAsleep = displayTimeoutOnTouch();   // ADD
+
         data->point.x = s_lastX;
         data->point.y = s_lastY;
-        data->state   = LV_INDEV_STATE_PR;
-        Serial.printf("[TOUCH] x=%d y=%d\n", s_lastX, s_lastY);
+        // Suppress first touch to LVGL when waking — don't accidentally tap a widget
+        data->state = wasAsleep ? LV_INDEV_STATE_REL : LV_INDEV_STATE_PR;   // CHANGE
     } else {
         data->point.x = s_lastX;
         data->point.y = s_lastY;

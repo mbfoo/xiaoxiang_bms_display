@@ -103,7 +103,7 @@ static lv_obj_t* s_swCharge     = nullptr;
 static lv_obj_t* s_swDischarge  = nullptr;
 static lv_obj_t* s_sliderBl     = nullptr;
 static lv_obj_t* s_swSim = nullptr;
-
+static lv_obj_t* s_ddTimeout  = nullptr;
 
 // SET tab
 static lv_obj_t* s_swAp         = nullptr;
@@ -160,6 +160,15 @@ static void cbBacklightSlider(lv_event_t* e) {
     lcdSetBacklight(val);
     configSetBacklight(val);          // update RAM immediately
     s_blSavePendingMs = millis();     // (re)start the 10 s debounce timer
+}
+
+static void cbTimeoutDropdown(lv_event_t* e) {
+    // Options: "Never\n1 min\n10 min\n1 hour\n24 hours" → indices 0-4
+    static const uint16_t kVals[] = {0, 60, 600, 3600, 65535};
+    uint16_t idx = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e));
+    if (idx > 4) idx = 0;
+    configSetDisplayTimeout(kVals[idx]);
+    configSave();
 }
 
 static void cbApSwitch(lv_event_t* e) {
@@ -525,12 +534,25 @@ static void buildUi() {
     lv_obj_set_style_border_width(s_sliderBl, 2, LV_PART_KNOB);
     lv_obj_add_event_cb(s_sliderBl, cbBacklightSlider, LV_EVENT_VALUE_CHANGED, nullptr);
 
-    // Row 4 – WiFi AP mode toggle
-    lv_obj_t* row4 = makeSettingsRow(tabSet, 176, 44, "WiFi AP mode");
-    s_swAp = makeSwitch(row4, 260, 9, cbApSwitch);
+    // Row 4 – Display timeout
+    lv_obj_t* row4 = makeSettingsRow(tabSet, 176, 44, "Screen off");
+    s_ddTimeout = lv_dropdown_create(row4);
+    lv_obj_set_pos(s_ddTimeout, 116, 9);
+    lv_obj_set_size(s_ddTimeout, 196, 26);
+    lv_dropdown_set_options(s_ddTimeout, "Never\n1 min\n10 min\n1 hour\n24 hours");
+    lv_dropdown_set_selected(s_ddTimeout, 2);  // default 10 min
+    lv_obj_set_style_bg_color(s_ddTimeout, C(COL_CARD), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_ddTimeout, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_ddTimeout, C(COL_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_ddTimeout, C(COL_BORDER), LV_PART_MAIN);
+    lv_obj_add_event_cb(s_ddTimeout, cbTimeoutDropdown, LV_EVENT_VALUE_CHANGED, nullptr);
 
-    // Row – BMS Simulation
-    lv_obj_t* rowSim = makeSettingsRow(tabSet, 220, 44, "BMS Simulation");
+    // Row 5 – WiFi AP mode  (was row4 at y=176 → shift to y=220)
+    lv_obj_t* row5 = makeSettingsRow(tabSet, 220, 44, "WiFi AP mode");
+    s_swAp = makeSwitch(row5, 260, 9, cbApSwitch);
+
+    // Row 6 – BMS Simulation  (was y=220 → shift to y=264)
+    lv_obj_t* rowSim = makeSettingsRow(tabSet, 264, 44, "BMS Simulation");
     s_swSim = makeSwitch(rowSim, 260, 9, cbSimSwitch);
 }
 
@@ -919,6 +941,14 @@ void displayInit() {
     lcdSetBacklight(bl);
     lv_slider_set_value(s_sliderBl, bl, LV_ANIM_OFF);
 
+    static const uint16_t kTimeoutVals[] = {0, 60, 600, 3600, 65535};
+    uint16_t stored = configGetDisplayTimeout();
+    uint8_t  dtIdx  = 2;   // fallback: 10 min
+    for (uint8_t i = 0; i < 5; i++) {
+        if (kTimeoutVals[i] == stored) { dtIdx = i; break; }
+    }
+    lv_dropdown_set_selected(s_ddTimeout, dtIdx);
+
     Serial.printf("[DISP] Free heap after buildUi:  %lu bytes\n",
                   (unsigned long)ESP.getFreeHeap());
 
@@ -951,3 +981,43 @@ void displayTask() {
 
 
 void displayRefresh() { s_forceRefresh = true; }
+
+void displayApplyConfig() {
+    if (!s_sliderBl || !s_ddTimeout || !s_swLimiter ||
+        !s_ddLimiterSoc || !s_swAp) return;   // UI not built yet
+
+    // Backlight slider
+    lv_slider_set_value(s_sliderBl, configGetBacklight(), LV_ANIM_OFF);
+    lcdSetBacklight(configGetBacklight());
+
+    // Display timeout dropdown
+    static const uint16_t kTimeoutVals[] = {0, 60, 600, 3600, 65535};
+    uint16_t storedTimeout = configGetDisplayTimeout();
+    uint8_t dtIdx = 2;
+    for (uint8_t i = 0; i < 5; i++) {
+        if (kTimeoutVals[i] == storedTimeout) { dtIdx = i; break; }
+    }
+    lv_dropdown_set_selected(s_ddTimeout, dtIdx);
+
+    // SOC limiter toggle + dropdown
+    if (configGetSocLimitEnabled())
+        lv_obj_add_state(s_swLimiter, LV_STATE_CHECKED);
+    else
+        lv_obj_clear_state(s_swLimiter, LV_STATE_CHECKED);
+
+    static const uint8_t kSocVals[] = {100, 95, 90, 85, 80};
+    uint8_t storedSoc = configGetMaxChargeSoc();
+    uint8_t socIdx = 2;
+    for (uint8_t i = 0; i < 5; i++) {
+        if (kSocVals[i] == storedSoc) { socIdx = i; break; }
+    }
+    lv_dropdown_set_selected(s_ddLimiterSoc, socIdx);
+
+    // AP mode toggle
+    if (configGetApEnabled())
+        lv_obj_add_state(s_swAp, LV_STATE_CHECKED);
+    else
+        lv_obj_clear_state(s_swAp, LV_STATE_CHECKED);
+
+    s_forceRefresh = true;
+}

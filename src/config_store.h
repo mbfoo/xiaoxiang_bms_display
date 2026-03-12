@@ -65,3 +65,4 @@ void configSetBmsPollInterval(uint16_t v);
 void configSetMqttEnabled    (bool v);
 void configSetMqttPort       (uint16_t v);
 void configSetMqttInterval   (uint16_t v);
+void configSetDisplayTimeout (uint16_t v);
