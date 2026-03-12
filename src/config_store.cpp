@@ -25,6 +25,11 @@ static void applyDefaults() {
     if (s_cfg.estTauSeconds < 1.0f || s_cfg.estTauSeconds > 600.0f) {
         s_cfg.estTauSeconds = 60.0f;   // default: 60 s
     }
+    s_cfg.bmsPollInterval = 5000;
+    s_cfg.mqttEnabled     = true;   // existing behaviour: enabled if server set
+    s_cfg.mqttPort        = 1883;
+    s_cfg.mqttInterval    = 30;
+    s_cfg.displayTimeout  = 600;
     Serial.println("[CFG] Defaults applied from config.h");
 }
 
@@ -69,6 +74,11 @@ void configPrint() {
     Serial.printf("  AP Enabled : %s\n",   s_cfg.apEnabled       ? "ON" : "OFF");
     Serial.printf("  AP SSID    : %s\n",   s_cfg.apSsid);
     Serial.printf("  Backlight  : %d%%\n", s_cfg.backlightPct);
+    Serial.printf("  BMS Poll   : %d ms\n",  s_cfg.bmsPollInterval);
+    Serial.printf("  MQTT En    : %s\n",      s_cfg.mqttEnabled ? "ON" : "OFF");
+    Serial.printf("  MQTT Port  : %d\n",      s_cfg.mqttPort);
+    Serial.printf("  MQTT Ivl   : %d s\n",    s_cfg.mqttInterval);
+    Serial.printf("  Dspl. off  : %d s\n",    s_cfg.displayTimeout);
     Serial.println("========================\n");
 }
 
@@ -85,6 +95,11 @@ const char* configGetApSsid()              { return s_cfg.apSsid; }
 const char* configGetApPassword()          { return s_cfg.apPassword; }
 uint8_t     configGetBacklight()           { return s_cfg.backlightPct; }
 float       configGetEstTau()              { return s_cfg.estTauSeconds; }
+uint16_t    configGetBmsPollInterval()     { return s_cfg.bmsPollInterval; }
+bool        configGetMqttEnabled()         { return s_cfg.mqttEnabled; }
+uint16_t    configGetMqttPort()            { return s_cfg.mqttPort; }
+uint16_t    configGetMqttInterval()        { return s_cfg.mqttInterval; }
+uint16_t    configGetDisplayTimeout()      { return s_cfg.displayTimeout; }
 
 void configSetWifiSsid(const char* v)      { strncpy(s_cfg.wifiSsid,      v, sizeof(s_cfg.wifiSsid)      - 1); s_cfg.wifiSsid     [sizeof(s_cfg.wifiSsid)     -1] = '\0'; }
 void configSetWifiPassword(const char* v)  { strncpy(s_cfg.wifiPassword,  v, sizeof(s_cfg.wifiPassword)  - 1); s_cfg.wifiPassword [sizeof(s_cfg.wifiPassword) -1] = '\0'; }
@@ -98,3 +113,8 @@ void configSetApSsid(const char* v)        { strncpy(s_cfg.apSsid,     v, sizeof
 void configSetApPassword(const char* v)    { strncpy(s_cfg.apPassword, v, sizeof(s_cfg.apPassword) - 1); s_cfg.apPassword[sizeof(s_cfg.apPassword)-1] = '\0'; }
 void configSetBacklight(uint8_t v)         { s_cfg.backlightPct = (v < 10 ? 10 : v > 100 ? 100 : v); }
 void configSetEstTau(float t)              { if (t >= 1.0f && t <= 600.0f) s_cfg.estTauSeconds = t; }
+void configSetBmsPollInterval(uint16_t v) { s_cfg.bmsPollInterval = (v < 500 ? 500 : v); }
+void configSetMqttEnabled    (bool v)     { s_cfg.mqttEnabled = v; }
+void configSetMqttPort       (uint16_t v) { s_cfg.mqttPort = (v == 0 ? 1883 : v); }
+void configSetMqttInterval   (uint16_t v) { s_cfg.mqttInterval = (v < 5 ? 5 : v > 3600 ? 3600 : v); }
+void configSetDisplayTimeout (uint16_t v) { s_cfg.displayTimeout = (v < 5 ? 5 : v > 360000 ? 360000 : v); }

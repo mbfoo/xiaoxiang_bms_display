@@ -27,7 +27,7 @@ void setup() {
 
     wifiInit();
 
-    bmsInit(configGetBmsDeviceName(), 5000);   // device name fragment, poll interval ms
+    bmsInit(configGetBmsDeviceName(), configGetBmsPollInterval());   // device name fragment, poll interval ms
 
     historyInit();
     historySDInit();   // mounts SD and loads snapshot into ring buffers

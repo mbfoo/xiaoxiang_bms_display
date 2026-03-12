@@ -40,6 +40,7 @@ MqttState   mqttGetState();
 bool        mqttIsConnected();
 uint32_t    mqttGetPublishCount();      // total successful publish cycles
 uint32_t    mqttGetLastPublishMs();     // millis() of last publish
+void        mqttApplyConfig();
 
 /** Force an immediate publish (e.g. after a config change or FET toggle). */
 void        mqttPublishNow();

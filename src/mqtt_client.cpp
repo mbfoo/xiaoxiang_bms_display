@@ -143,9 +143,9 @@ static void publishAll() {
 static void beginConnect() {
     const char* server = configGetMqttServer();
     Serial.printf("[MQTT] Connecting to %s:%d  id=\"%s\"\n",
-                  server, MQTT_PORT, MQTT_CLIENT_ID);
+                  server, configGetMqttPort(), MQTT_CLIENT_ID);
 
-    s_mqtt.setServer(server, MQTT_PORT);
+    s_mqtt.setServer(server, configGetMqttPort());
     s_mqtt.setKeepAlive(60);
     s_mqtt.setSocketTimeout(5);    // non-blocking: give up TCP after 5 s
 
@@ -184,7 +184,7 @@ void mqttInit() {
     s_publishPending = false;
     s_lastConnectMs  = 0;
 
-    if (!serverConfigured()) {
+    if (!configGetMqttEnabled() || !serverConfigured()) {
         Serial.println("[MQTT] No server configured – disabled");
         s_state = MqttState::MQTT_DISABLED;
         return;
@@ -194,7 +194,7 @@ void mqttInit() {
     Serial.printf("[MQTT] Init  server=%s  topic=%s  interval=%lus\n",
                   configGetMqttServer(),
                   configGetMqttTopic(),
-                  MQTT_PUBLISH_INTERVAL_MS / 1000UL);
+                  (uint32_t)configGetMqttInterval() * 1000UL / 1000UL);
 }
 
 void mqttTask() {
@@ -240,7 +240,7 @@ void mqttTask() {
 
         // Periodic publish or forced publish
         if (s_publishPending ||
-            (now - s_lastPublishMs >= MQTT_PUBLISH_INTERVAL_MS)) {
+            (now - s_lastPublishMs >= (uint32_t)configGetMqttInterval() * 1000UL)) {
             publishAll();
         }
         return;
@@ -259,9 +259,22 @@ void mqttTask() {
     }
 }
 
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Public: API
 // ═══════════════════════════════════════════════════════════════════════════════
+void mqttApplyConfig() {
+    if (s_mqtt.connected()) s_mqtt.disconnect();
+    if (!configGetMqttEnabled() || !serverConfigured()) {
+        s_state = MqttState::MQTT_DISABLED;
+        Serial.println("[MQTT] Disabled by config apply");
+    } else {
+        s_state       = MqttState::WAITING_FOR_WIFI;
+        s_lastConnectMs = 0;
+        Serial.printf("[MQTT] Config applied – reconnecting to %s:%d every %ds\n",
+            configGetMqttServer(), configGetMqttPort(), configGetMqttInterval());
+    }
+}
 
 MqttState mqttGetState()          { return s_state; }
 bool      mqttIsConnected()       { return s_state == MqttState::CONNECTED && s_mqtt.connected(); }
@@ -281,7 +294,7 @@ void mqttPrint() {
     };
     Serial.println("\n========= MQTT =========");
     Serial.printf("  State         : %s\n", stateStr[(int)s_state]);
-    Serial.printf("  Server        : %s:%d\n", configGetMqttServer(), MQTT_PORT);
+    Serial.printf("  Server        : %s:%d\n", configGetMqttServer(), configGetMqttPort());
     Serial.printf("  Topic base    : %s\n",  configGetMqttTopic());
     Serial.printf("  Connected     : %s\n",  mqttIsConnected() ? "YES" : "NO");
     Serial.printf("  Publish count : %lu\n", s_publishCount);

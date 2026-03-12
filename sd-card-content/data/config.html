@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BMS Configuration</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0F172A;color:#F1F5F9;font-family:system-ui,-apple-system,sans-serif;
+     padding:0 0 40px}
+.hdr{padding:12px 16px;background:#1E293B;border-bottom:1px solid #334155;
+     display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:10}
+.hdr a{color:#64748B;font-size:18px;text-decoration:none}
+.hdr h1{font-size:15px;font-weight:600}
+.wrap{max-width:520px;margin:0 auto;padding:16px}
+.card{background:#1E293B;border:1px solid #334155;border-radius:10px;
+      padding:16px;margin-bottom:14px}
+.card h2{font-size:12px;font-weight:700;color:#64748B;text-transform:uppercase;
+         letter-spacing:.06em;margin-bottom:12px}
+label{display:block;font-size:13px;color:#94A3B8;margin-bottom:3px;margin-top:10px}
+label:first-of-type{margin-top:0}
+input[type=text],input[type=password],input[type=number]{
+  width:100%;padding:9px 11px;background:#0F172A;border:1px solid #334155;
+  border-radius:6px;color:#F1F5F9;font-size:14px}
+input:focus{outline:none;border-color:#38BDF8}
+.hint{font-size:11px;color:#475569;margin-top:4px;line-height:1.5}
+.row{display:flex;gap:10px;align-items:center;margin-top:10px}
+.row label{margin:0;flex:1}
+.toggle{position:relative;width:44px;height:24px;flex-shrink:0}
+.toggle input{opacity:0;width:0;height:0}
+.slider{position:absolute;inset:0;background:#334155;border-radius:12px;
+        cursor:pointer;transition:.2s}
+.slider:before{content:'';position:absolute;width:18px;height:18px;
+               left:3px;bottom:3px;background:#64748B;border-radius:50%;
+               transition:.2s}
+input:checked+.slider{background:#22C55E}
+input:checked+.slider:before{transform:translateX(20px);background:#fff}
+.save-btn{width:100%;padding:13px;background:#38BDF8;color:#0F172A;
+          border:none;border-radius:8px;font-size:15px;font-weight:700;
+          cursor:pointer;margin-top:6px}
+.save-btn:active{opacity:.8}
+#status{text-align:center;font-size:13px;padding:10px;border-radius:6px;
+        margin-top:10px;display:none}
+#status.ok{background:#14532D;color:#86EFAC;display:block}
+#status.err{background:#7F1D1D;color:#FCA5A5;display:block}
+.loading{text-align:center;padding:40px;color:#475569}
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <a href="/" title="Back">&#8592;</a>
+  <h1>Configuration</h1>
+</div>
+
+<div class="wrap">
+  <div class="loading" id="loading">Loading configuration...</div>
+  <form id="form" style="display:none" method="POST" action="/api/config/save">
+
+    <!-- WiFi -->
+    <div class="card">
+      <h2>WiFi</h2>
+      <label>SSID</label>
+      <input type="text" name="wifiSsid" autocomplete="off">
+      <label>Password</label>
+      <input type="password" name="wifiPassword" placeholder="(unchanged)">
+      <div class="hint">Leave password blank to keep existing value.</div>
+      <label>AP SSID (when not connected)</label>
+      <input type="text" name="apSsid">
+      <label>AP Password</label>
+      <input type="password" name="apPassword" placeholder="(unchanged)">
+    </div>
+
+    <!-- BMS -->
+    <div class="card">
+      <h2>BMS Connection</h2>
+      <label>Device name (BLE advertised name)</label>
+      <input type="text" name="bmsDeviceName">
+      <label>Poll interval (ms)</label>
+      <input type="number" name="bmsPollInterval" min="1000" max="60000" step="500">
+    </div>
+
+    <!-- MQTT -->
+    <div class="card">
+      <h2>MQTT</h2>
+      <div class="row">
+        <label>Enable MQTT</label>
+        <label class="toggle">
+          <input type="checkbox" name="mqttEnabled" id="mqttEnabled">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <label>Server hostname / IP</label>
+      <input type="text" name="mqttServer">
+      <label>Port</label>
+      <input type="number" name="mqttPort" min="1" max="65535">
+      <label>Topic</label>
+      <input type="text" name="mqttTopic">
+      <label>Publish interval (s)</label>
+      <input type="number" name="mqttInterval" min="5" max="3600">
+    </div>
+
+    <!-- SOC Limiter -->
+    <div class="card">
+      <h2>Charge Limit</h2>
+      <div class="row">
+        <label>Enable SOC limiter</label>
+        <label class="toggle">
+          <input type="checkbox" name="socLimitEnabled" id="socLimitEnabled">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <label>Maximum charge SOC (%)</label>
+      <input type="number" name="socLimitMax" min="10" max="100">
+      <div class="hint">Charge FET is cut at this SOC and restored at
+        <span id="resumeHint">–</span>% (3% hysteresis).</div>
+    </div>
+
+    <!-- Estimator -->
+    <div class="card">
+      <h2>Current Filter</h2>
+      <label>Time constant &tau; (seconds, 1–600)</label>
+      <input type="number" name="estTau" min="1" max="600" step="1"
+             oninput="updateAlpha(this.value)">
+      <div class="hint">
+        Low (5–15s): fast response. High (60–120s): smooth time-remaining.<br>
+        Alpha at 1s poll: <span id="alphaHint">–</span>
+      </div>
+    </div>
+
+    <button type="submit" class="save-btn">Save &amp; Apply</button>
+    <div id="status"></div>
+
+  </form>
+</div>
+
+<script>
+async function loadConfig() {
+  try {
+    const d = await fetch('/api/config').then(r => r.json());
+    const f = document.getElementById('form');
+
+    f.querySelector('[name=wifiSsid]').value       = d.wifi?.ssid       ?? '';
+    f.querySelector('[name=apSsid]').value          = d.wifi?.apSsid     ?? '';
+    f.querySelector('[name=bmsDeviceName]').value   = d.bms?.deviceName  ?? '';
+    f.querySelector('[name=bmsPollInterval]').value = d.bms?.pollInterval ?? 5000;
+    f.querySelector('[name=mqttEnabled]').checked   = d.mqtt?.enabled    ?? false;
+    f.querySelector('[name=mqttServer]').value       = d.mqtt?.server     ?? '';
+    f.querySelector('[name=mqttPort]').value         = d.mqtt?.port       ?? 1883;
+    f.querySelector('[name=mqttTopic]').value        = d.mqtt?.topic      ?? '';
+    f.querySelector('[name=mqttInterval]').value     = d.mqtt?.interval   ?? 30;
+    f.querySelector('[name=socLimitEnabled]').checked= d.socLimit?.enabled ?? false;
+    f.querySelector('[name=socLimitMax]').value      = d.socLimit?.socLimitMax ?? 80;
+    f.querySelector('[name=estTau]').value           = d.estimator?.tau    ?? 60;
+
+    updateAlpha(d.estimator?.tau ?? 60);
+    updateResume(d.socLimit?.maxSoc ?? 80);
+
+    document.getElementById('loading').style.display = 'none';
+    f.style.display = 'block';
+  } catch(e) {
+    document.getElementById('loading').textContent =
+      'Failed to load config: ' + e.message;
+  }
+}
+
+function updateAlpha(tau) {
+  const a = (1 / (parseFloat(tau) + 1));
+  document.getElementById('alphaHint').textContent = a.toFixed(4);
+}
+
+function updateResume(max) {
+  document.getElementById('resumeHint').textContent = Math.max(1, parseInt(max) - 3);
+}
+
+document.querySelector('[name=socLimitMax]')
+  .addEventListener('input', e => updateResume(e.target.value));
+
+// Intercept form submit — POST as URL-encoded, show inline status
+document.getElementById('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn    = e.target.querySelector('.save-btn');
+  const status = document.getElementById('status');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+
+  try {
+    const data = new URLSearchParams(new FormData(e.target));
+    // Checkboxes not included in FormData when unchecked — add explicit 0
+    if (!e.target.querySelector('[name=mqttEnabled]').checked)
+      data.set('mqttEnabled', '0');
+    else
+      data.set('mqttEnabled', '1');
+    if (!e.target.querySelector('[name=socLimitEnabled]').checked)
+      data.set('socLimitEnabled', '0');
+    else
+      data.set('socLimitEnabled', '1');
+
+    const r = await fetch('/api/config/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: data.toString()
+    });
+
+    if (r.ok) {
+      status.className = 'ok';
+      status.textContent = '✓ Saved successfully';
+    } else {
+      throw new Error('HTTP ' + r.status);
+    }
+  } catch(err) {
+    status.className = 'err';
+    status.textContent = '✗ Save failed: ' + err.message;
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Save & Apply';
+  setTimeout(() => status.style.display = 'none', 4000);
+});
+
+loadConfig();
+</script>
+</body>
+</html>
