@@ -116,6 +116,8 @@ static lv_obj_t* s_infoApIp     = nullptr;
 
 static uint32_t s_blSavePendingMs = 0;   // 0 = nothing pending
 
+static bool s_suppressSwitchEvents = false; // suppress fet switch events
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LVGL driver callbacks  (identical to original)
@@ -147,11 +149,13 @@ static void cbLimiterSocDropdown(lv_event_t* e) {
 }
 
 static void cbChargeSwitch(lv_event_t* e) {
+    if (s_suppressSwitchEvents) return;
     socLimiterSetManualOverride();
     bmsSetChargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static void cbDischargeSwitch(lv_event_t* e) {
+    if (s_suppressSwitchEvents) return;
     socLimiterSetManualOverride();
     bmsSetDischargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
 }
@@ -884,13 +888,14 @@ static void updateSettingsTab() {
         ? lv_obj_add_state(s_swLimiter, LV_STATE_CHECKED)
         : lv_obj_clear_state(s_swLimiter, LV_STATE_CHECKED);
 
+    s_suppressSwitchEvents = true;
     bmsChargeFetOn()
         ? lv_obj_add_state(s_swCharge, LV_STATE_CHECKED)
         : lv_obj_clear_state(s_swCharge, LV_STATE_CHECKED);
-
     bmsdischargeFetOn()
         ? lv_obj_add_state(s_swDischarge, LV_STATE_CHECKED)
         : lv_obj_clear_state(s_swDischarge, LV_STATE_CHECKED);
+    s_suppressSwitchEvents = false;
 
     // Match dropdown to stored value
     static const uint8_t kVals[] = {100, 95, 90, 85, 80};
