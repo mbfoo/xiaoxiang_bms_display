@@ -321,7 +321,6 @@ static void handleApiFet() {
     }
     if (s_srv->hasArg("discharge")) {
         bool on = s_srv->arg("discharge") == "1";
-        socLimiterSetManualOverride();
         bmsSetDischargeFet(on);
         changed = true;
     }

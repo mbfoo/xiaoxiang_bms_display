@@ -62,6 +62,8 @@ static bool               s_forceRefresh  = false;
 #define COL_RED     0xEF4444
 #define COL_YELLOW  0xEDD609
 
+#define SEL(part, state) ((lv_style_selector_t)((uint32_t)(part) | (uint32_t)(state)))
+
 // ─── Widget handles ── MAIN ───────────────────────────────────────────────────
 static lv_obj_t* s_arcSoc        = nullptr;
 static lv_obj_t* s_lblSocVal     = nullptr;
@@ -156,7 +158,6 @@ static void cbChargeSwitch(lv_event_t* e) {
 
 static void cbDischargeSwitch(lv_event_t* e) {
     if (s_suppressSwitchEvents) return;
-    socLimiterSetManualOverride();
     bmsSetDischargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
@@ -296,7 +297,7 @@ static lv_obj_t* makeSwitch(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_size(sw, 52, 26);
     lv_obj_set_style_bg_color(sw, C(COL_BORDER), LV_PART_MAIN);
     lv_obj_set_style_bg_color(sw, C(COL_ACCENT),
-        (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
+        SEL(LV_PART_INDICATOR, LV_STATE_CHECKED));
     lv_obj_set_style_bg_color(sw, C(COL_TEXT), LV_PART_KNOB);
     if (cb) lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, nullptr);
     return sw;
@@ -336,13 +337,13 @@ static void buildUi() {
     lv_obj_set_style_text_color(bar, C(COL_MUTED), LV_PART_ITEMS);
     lv_obj_set_style_text_font(bar, &montserrat_16_1bpp, LV_PART_ITEMS);
     lv_obj_set_style_text_color(bar, C(COL_ACCENT),
-        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+        SEL(LV_PART_ITEMS, LV_STATE_CHECKED));
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM,
-        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+        SEL(LV_PART_ITEMS, LV_STATE_CHECKED));
     lv_obj_set_style_border_color(bar, C(COL_ACCENT),
-        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+        SEL(LV_PART_ITEMS, LV_STATE_CHECKED));
     lv_obj_set_style_border_width(bar, 2,
-        (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
+        SEL(LV_PART_ITEMS, LV_STATE_CHECKED));
 
     // ══════════════════════════════════════════════════════════════════════
     // Tab 0 – MAIN  (no scroll, fixed 144 px)

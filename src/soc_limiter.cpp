@@ -91,15 +91,33 @@ void socLimiterApplyConfig() {
     Serial.printf("[SOC LIM] Config updated  limit=%s  max=%d%%\n",
         configGetSocLimitEnabled() ? "ENABLED" : "DISABLED", threshold());
     s_fetCutByUs = false;   // fresh start on any config change
-    evaluate();
+    evaluate();             // cuts FET immediately if SOC >= threshold
+
+    // When enabling the limiter with SOC below threshold,
+    // restore the charge FET so charging can actually proceed.
+    if (configGetSocLimitEnabled()
+            && s_state == SocLimiterState::MONITORING
+            && !chargeFetIsOn()) {
+        Serial.printf("[SOC LIM] Limiter enabled, SOC below threshold"
+                      " – enabling charge FET  SOC=%d%%  limit=%d%%\n",
+                      bmsGetSOC(), threshold());
+        bmsSetChargeFet(true);
+    }
+
     s_lastCheckMs = millis();
 }
+
 
 // Kept for API compatibility — now just clears fetCutByUs and lets
 // the external-FET-change detection in evaluate() handle the rest.
 void socLimiterSetManualOverride() {
-    Serial.println("[SOC LIM] Manual FET control – limiter will auto-suspend on next tick");
+    if (configGetSocLimitEnabled()) {
+        Serial.println("[SOC LIM] Manual FET control – disabling limiter");
+        configSetSocLimitEnabled(false);
+        configSave();
+    }
     s_fetCutByUs = false;
+    s_state      = SocLimiterState::LIMITER_DISABLED;
 }
 
 bool            socLimiterIsManualOverride()  { return false; }  // no longer used
