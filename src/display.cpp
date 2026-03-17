@@ -67,7 +67,7 @@ static bool               s_forceRefresh  = false;
 // ─── Widget handles ── MAIN ───────────────────────────────────────────────────
 static lv_obj_t* s_arcSoc        = nullptr;
 static lv_obj_t* s_lblSocVal     = nullptr;
-static lv_obj_t* s_lblCurrentVal = nullptr;
+static lv_obj_t* s_lblPowerVal = nullptr;
 static lv_obj_t* s_lblCurrentDir = nullptr;
 static lv_obj_t* s_lblTimeLabel  = nullptr;
 static lv_obj_t* s_lblTimeValue  = nullptr;
@@ -392,14 +392,14 @@ static void buildUi() {
     lv_obj_set_style_line_width(div, 1, LV_PART_MAIN);
 
     // Current
-    s_lblCurrentVal = lv_label_create(tabMain);
-    lv_obj_set_pos(s_lblCurrentVal, 150, 12);
-    lv_obj_set_size(s_lblCurrentVal, 166, 44);
-    lv_label_set_text(s_lblCurrentVal, "-- A");
-    lv_label_set_long_mode(s_lblCurrentVal, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_align(s_lblCurrentVal, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_set_style_text_font(s_lblCurrentVal, &montserrat_36_1bpp, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_lblCurrentVal, C(COL_MUTED), LV_PART_MAIN);
+    s_lblPowerVal = lv_label_create(tabMain);
+    lv_obj_set_pos(s_lblPowerVal, 150, 12);
+    lv_obj_set_size(s_lblPowerVal, 166, 44);
+    lv_label_set_text(s_lblPowerVal, "-- W");
+    lv_label_set_long_mode(s_lblPowerVal, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(s_lblPowerVal, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_lblPowerVal, &montserrat_36_1bpp, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_lblPowerVal, C(COL_MUTED), LV_PART_MAIN);
 
     s_lblCurrentDir = lv_label_create(tabMain);
     lv_obj_set_pos(s_lblCurrentDir, 150, 58);
@@ -592,35 +592,41 @@ static void updateMainTab() {
     lv_obj_set_style_text_color(s_lblSocVal, valid ? arcCol : C(COL_MUTED), LV_PART_MAIN);
     lv_obj_align_to(s_lblSocVal, s_arcSoc, LV_ALIGN_CENTER, 0, -6);
 
-    // Current
-    if (valid) {
-        snprintf(buf, sizeof(buf), "%+.1fA", cur);
-        lv_label_set_text(s_lblCurrentVal, buf);
-        lv_obj_set_style_text_color(s_lblCurrentVal,
-            cur > 0.5f ? C(COL_GREEN) : cur < -0.5f ? C(COL_RED) : C(COL_TEXT),
-            LV_PART_MAIN);
+    // Power
+    if (valid && batEstIsValid()) {
+        const BmsData& bms = bmsGetData();
+        float P = bms.basic.current_A * bms.basic.totalVoltage_V;   // >0 discharge, <0 charge
+
+        // Large power readout
+        snprintf(buf, sizeof(buf), "%.0fW", fabsf(P));
+        lv_label_set_text(s_lblPowerVal, buf);
+        lv_obj_set_style_text_color(s_lblPowerVal,
+            P >  5.0f ? C(COL_GREEN) :          // charging
+            P < -5.0f ? C(COL_RED)   : C(COL_TEXT), LV_PART_MAIN);
+
+        // Direction badge under it
         {
             char dirBuf[32];
-            if (cur > 0.5f) {
+            if (P > 5.0f) {
                 if (configGetSocLimitEnabled() && !socLimiterIsManualOverride())
                     snprintf(dirBuf, sizeof(dirBuf),
                         "Charging to %d%%", socLimiterGetThreshold());
                 else
                     snprintf(dirBuf, sizeof(dirBuf), "Charging");
-            } else if (cur < -0.5f) {
+            } else if (P < -5.0f) {
                 snprintf(dirBuf, sizeof(dirBuf), "Discharging");
             } else {
                 snprintf(dirBuf, sizeof(dirBuf), "Idle");
             }
             lv_label_set_text(s_lblCurrentDir, dirBuf);
             lv_obj_set_style_text_color(s_lblCurrentDir,
-                cur > 0.5f ? C(COL_GREEN) :
-                cur < -0.5f ? C(COL_ORANGE) : C(COL_MUTED), LV_PART_MAIN);
+                P > 5.0f ? C(COL_GREEN) :
+                P < -5.0f ? C(COL_RED) : C(COL_MUTED), LV_PART_MAIN);
         }
     } else {
-        lv_label_set_text(s_lblCurrentVal, "-- A");
-        lv_obj_set_style_text_color(s_lblCurrentVal, C(COL_MUTED), LV_PART_MAIN);
-        lv_label_set_text(s_lblCurrentDir, "No data");
+        lv_label_set_text(s_lblPowerVal, "-- W");
+        lv_obj_set_style_text_color(s_lblPowerVal, C(COL_MUTED), LV_PART_MAIN);
+        lv_label_set_text(s_lblCurrentDir, valid ? "Idle" : "No data");
         lv_obj_set_style_text_color(s_lblCurrentDir, C(COL_MUTED), LV_PART_MAIN);
     }
 
