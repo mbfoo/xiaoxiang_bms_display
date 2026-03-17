@@ -432,6 +432,24 @@ static void parseCellVoltages(const uint8_t* buf, uint8_t len) {
     }
 }
 
+static void parseFetResponse(const uint8_t* buf, uint8_t len) {
+    if (len < 7 || buf[0] != 0xDD || buf[1] != 0xE1 || buf[2] != 0x00) {
+        Serial.printf("[BMS] [rx] Invalid FET response frame\n");
+        return;
+    }
+
+    // FET response format: DD E1 00 02 00 XX CHK1 CHK0 FF 77
+    // where XX = new fetStatus (0x01=charge only, 0x02=discharge only, 0x03=both)
+    if (len >= 7) {
+        s_data.basic.fetStatus = buf[5];  // XX at position 5
+        s_data.basic.valid = true;
+        Serial.printf("[BMS] [rx] FET response OK: fetStatus=0x%02X (chg=%s, dsg=%s)\n",
+                      s_data.basic.fetStatus,
+                      (s_data.basic.fetStatus & 0x01) ? "ON" : "OFF",
+                      (s_data.basic.fetStatus & 0x02) ? "ON" : "OFF");
+    }
+}
+
 static void handleNotification(const uint8_t* data, size_t len) {
     if (len == 0) return;
 
@@ -468,10 +486,16 @@ static void handleNotification(const uint8_t* data, size_t len) {
     uint8_t cmd = s_rxBuf[1];
     if (cmd == CMD_BASIC) {
         parseBasicInfo(s_rxBuf, s_rxLen);
-        s_basicReceivedMs = millis();    // start the 300ms delay
-        s_requestCells    = true;
-    } else if (cmd == CMD_CELLS)   parseCellVoltages(s_rxBuf, s_rxLen);
-    else    Serial.printf("[BMS] [rx] Unknown cmd 0x%02X – frame ignored\n", cmd);
+        s_basicReceivedMs = millis();
+        s_requestCells = true;
+    } else if (cmd == CMD_CELLS) {
+        parseCellVoltages(s_rxBuf, s_rxLen);
+    } else if (cmd == 0xE1) {     // ← ADD THIS
+        parseFetResponse(s_rxBuf, s_rxLen);  // ← ADD THIS
+        Serial.printf("[BMS] [rx] FET response OK: fetStatus=0x%02X\n", s_data.basic.fetStatus);
+    } else {
+        Serial.printf("[BMS] [rx] Unknown cmd 0x%02X – frame ignored\n", cmd);
+    }
 
     s_rxLen = 0;
 }
@@ -572,10 +596,20 @@ bool bmsdischargeFetOn() { return s_data.basic.valid && (s_data.basic.fetStatus 
 // ─── FET control ─────────────────────────────────────────────────────────────
 
 void bmsSetChargeFet(bool enable) {
-    s_fetChargeReq    = enable;
+    Serial.printf("[BMS] bmsSetChargeFet(%s) called, current fetStatus=0x%02X\n",
+                  enable ? "true" : "false", s_data.basic.fetStatus);
+
+    s_fetChargeReq = enable;
     s_fetDischargeReq = bmsdischargeFetOn();
-    if (s_state == BmsState::CONNECTED) sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
-    else { Serial.println("[BMS] [fet] Not connected – queuing charge FET change"); s_fetPending = true; }
+
+    if (s_state == BmsState::CONNECTED) {
+        sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
+        Serial.printf("[BMS] FET command queued, pending=%s\n",
+                      s_fetPending ? "yes" : "no");
+    } else {
+        Serial.println("[BMS] [fet] Not connected, queuing charge FET change");
+        s_fetPending = true;
+    }
 }
 
 void bmsSetDischargeFet(bool enable) {

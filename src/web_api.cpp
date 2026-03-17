@@ -314,8 +314,11 @@ static void handleApiFet() {
     bool changed = false;
 
     if (s_srv->hasArg("charge")) {
-        bool on = s_srv->arg("charge") == "1";
-        socLimiterSetManualOverride();
+        bool on = (s_srv->arg("charge") == "1");
+        Serial.printf("[WEB] FET charge -> %s\n", on ? "ON" : "OFF");
+        if (!socLimiterIsInLimiterAction()) {
+            socLimiterSetManualOverride();
+        }
         bmsSetChargeFet(on);
         changed = true;
     }

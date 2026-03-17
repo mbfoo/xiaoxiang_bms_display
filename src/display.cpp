@@ -151,10 +151,27 @@ static void cbLimiterSocDropdown(lv_event_t* e) {
 }
 
 static void cbChargeSwitch(lv_event_t* e) {
-    if (s_suppressSwitchEvents) return;
-    socLimiterSetManualOverride();
-    bmsSetChargeFet(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
+    if (s_suppressSwitchEvents) {
+        Serial.println("[DISP] cbChargeSwitch: suppressed");
+        return;
+    }
+
+    bool target_on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
+    Serial.printf("[DISP] cbChargeSwitch: target=%s  limiter_action=%s\n",
+                  target_on ? "ON" : "OFF",
+                  socLimiterIsInLimiterAction() ? "true" : "false");
+
+    if (!socLimiterIsInLimiterAction()) {
+        Serial.println("[DISP] cbChargeSwitch: calling socLimiterSetManualOverride()");
+        socLimiterSetManualOverride();
+    } else {
+        Serial.println("[DISP] cbChargeSwitch: limiter action active, skipping override");
+    }
+
+    Serial.printf("[DISP] cbChargeSwitch: sending bmsSetChargeFet(%s)\n", target_on ? "true" : "false");
+    bmsSetChargeFet(target_on);
 }
+
 
 static void cbDischargeSwitch(lv_event_t* e) {
     if (s_suppressSwitchEvents) return;
@@ -891,6 +908,10 @@ static void updateInfoTab() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void updateSettingsTab() {
+    Serial.printf("[DISP] updateSettingsTab: limiter=%s  charge_fet=%s\n",
+                  configGetSocLimitEnabled() ? "on" : "off",
+                  bmsChargeFetOn() ? "on" : "off");
+
     configGetSocLimitEnabled()
         ? lv_obj_add_state(s_swLimiter, LV_STATE_CHECKED)
         : lv_obj_clear_state(s_swLimiter, LV_STATE_CHECKED);

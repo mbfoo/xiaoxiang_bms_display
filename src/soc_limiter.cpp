@@ -6,6 +6,9 @@
 static SocLimiterState s_state       = SocLimiterState::WAITING_FOR_BMS;
 static uint32_t        s_lastCheckMs = 0;
 static bool            s_fetCutByUs  = false;
+static bool            s_inLimiterAction = false;
+
+
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 static uint8_t threshold() { return configGetMaxChargeSoc(); }
@@ -34,22 +37,31 @@ static void evaluate() {
     if (s_fetCutByUs) {
         // ── LIMITING ─────────────────────────────────────────────────────────
         if (chargeFetIsOn()) {
-            // FET was re-enabled externally — auto-suspend the limiter
-            Serial.printf("[SOC LIM] Charge FET re-enabled externally"
-                          "  SOC=%d%% — limiter suspended, disable and re-enable to resume\n", soc);
-            s_fetCutByUs = false;
-            configSetSocLimitEnabled(false);
-            configSave();
-            s_state = SocLimiterState::LIMITER_DISABLED;
+            Serial.printf("[SOC LIM] evaluate: LIMITING→fet ON  soc=%d  action=%s\n",
+                      soc, s_inLimiterAction ? "limiter" : "external");
+            if (!s_inLimiterAction) {
+                Serial.printf("[SOC LIM] Charge FET re-enabled externally"
+                            "  SOC=%d%% — limiter suspended, disable and re-enable to resume\n", soc);
+                s_fetCutByUs = false;
+                configSetSocLimitEnabled(false);
+                configSave();
+                s_state = SocLimiterState::LIMITER_DISABLED;
+            } else {
+                // our own restore while still marked cut – just ignore
+                Serial.printf("[SOC LIM] evaluate: ignoring our own FET restore\n");
+                s_state     = SocLimiterState::MONITORING;
+                s_fetCutByUs = false;
+            }
         } else {
-            // SOC dropped back below resume threshold — ready for next charge
+            // FET still OFF
             if (soc <= resumeAt()) {
                 Serial.printf("[SOC LIM] SOC back below resume threshold"
-                              "  SOC=%d%%  resume_at=%d%%  — ready to monitor\n",
-                              soc, resumeAt());
+                            "  SOC=%d%%  resume_at=%d%%  — ready to monitor\n",
+                            soc, resumeAt());
                 s_fetCutByUs = false;
                 s_state      = SocLimiterState::MONITORING;
             } else {
+                Serial.printf("[SOC LIM] evaluate: still LIMITING  soc=%d\n", soc);
                 s_state = SocLimiterState::LIMITING;
             }
         }
@@ -57,8 +69,11 @@ static void evaluate() {
         // ── MONITORING ───────────────────────────────────────────────────────
         if (soc >= threshold()) {
             Serial.printf("[SOC LIM] SOC limit reached – cutting charge FET"
-                          "  SOC=%d%%  limit=%d%%\n", soc, threshold());
+                        "  SOC=%d%%  limit=%d%%\n", soc, threshold());
+            s_inLimiterAction = true;
             bmsSetChargeFet(false);
+            s_inLimiterAction = false;
+
             s_fetCutByUs = true;
             s_state      = SocLimiterState::LIMITING;
         } else {
@@ -99,9 +114,11 @@ void socLimiterApplyConfig() {
             && s_state == SocLimiterState::MONITORING
             && !chargeFetIsOn()) {
         Serial.printf("[SOC LIM] Limiter enabled, SOC below threshold"
-                      " – enabling charge FET  SOC=%d%%  limit=%d%%\n",
-                      bmsGetSOC(), threshold());
+                    " – enabling charge FET  SOC=%d%%  limit=%d%%\n",
+                    bmsGetSOC(), threshold());
+        s_inLimiterAction = true;
         bmsSetChargeFet(true);
+        s_inLimiterAction = false;
     }
 
     s_lastCheckMs = millis();
@@ -111,6 +128,10 @@ void socLimiterApplyConfig() {
 // Kept for API compatibility — now just clears fetCutByUs and lets
 // the external-FET-change detection in evaluate() handle the rest.
 void socLimiterSetManualOverride() {
+    Serial.printf("[SOC LIM] Manual override called: enabled=%s  cutByUs=%s\n",
+                  configGetSocLimitEnabled() ? "yes" : "no",
+                  s_fetCutByUs ? "yes" : "no");
+
     if (configGetSocLimitEnabled()) {
         Serial.println("[SOC LIM] Manual FET control – disabling limiter");
         configSetSocLimitEnabled(false);
@@ -118,6 +139,11 @@ void socLimiterSetManualOverride() {
     }
     s_fetCutByUs = false;
     s_state      = SocLimiterState::LIMITER_DISABLED;
+    Serial.printf("[SOC LIM] Manual override complete: state=%s\n",
+                  s_state == SocLimiterState::LIMITER_DISABLED ? "DISABLED" :
+                  s_state == SocLimiterState::MONITORING ? "MONITORING" :
+                  s_state == SocLimiterState::LIMITING ? "LIMITING" :
+                  "WAITING_FOR_BMS");
 }
 
 bool            socLimiterIsManualOverride()  { return false; }  // no longer used
@@ -139,3 +165,5 @@ void socLimiterPrint() {
         Serial.printf("  Current SOC: %d%%\n", bmsGetSOC());
     Serial.println("===========================\n");
 }
+
+bool socLimiterIsInLimiterAction() { return s_inLimiterAction; }

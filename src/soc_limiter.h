@@ -53,3 +53,4 @@ void socLimiterPrint();
 // Suspends the limiter until socLimiterApplyConfig() is called again.
 void socLimiterSetManualOverride();
 bool socLimiterIsManualOverride();
+bool socLimiterIsInLimiterAction();
