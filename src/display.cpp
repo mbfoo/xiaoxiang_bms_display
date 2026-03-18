@@ -139,22 +139,23 @@ static void lvglTickCb(void*) { lv_tick_inc(LVGL_TICK_PERIOD_MS); }
 
 static void cbLimiterSwitch(lv_event_t* e) {
     bool on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
-    socLimiterSetEnabled(on);  // saves to EEPROM + applies
+    socLimiterSetEnabled(on);
 }
 
 static void cbLimiterSocDropdown(lv_event_t* e) {
-    // options: "100%\n95%\n90%\n85%\n80%"  → indices 0-4
     static const uint8_t kVals[] = {100, 95, 90, 85, 80};
     uint16_t idx = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e));
     if (idx >= 5) idx = 0;
-    configSetMaxChargeSoc(kVals[idx]); configSave(); socLimiterApplyConfig();
+    configSetMaxChargeSoc(kVals[idx]);
+    configSave();
+    socLimiterApplyConfig();
 }
 
 static void cbChargeSwitch(lv_event_t* e) {
     if (s_suppressSwitchEvents) return;
     bool target_on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
     Serial.printf("[DISP] cbChargeSwitch: target=%s\n", target_on ? "ON" : "OFF");
-    socLimiterManualFetOverride();  // suspend limiter in RAM if it was active
+    socLimiterManualFetOverride();
     bmsSetChargeFet(target_on);
 }
 
@@ -899,7 +900,7 @@ static void updateSettingsTab() {
     //               configGetSocLimitEnabled() ? "on" : "off",
     //               bmsChargeFetOn() ? "on" : "off");
 
-    configGetSocLimitEnabled()
+    socLimiterIsEnabled()
         ? lv_obj_add_state(s_swLimiter, LV_STATE_CHECKED)
         : lv_obj_clear_state(s_swLimiter, LV_STATE_CHECKED);
 

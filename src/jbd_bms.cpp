@@ -75,8 +75,14 @@ static void simUpdate() {
 
     // Slowly drain or charge, bounce between 10 % and 95 %
     s_simSoc += s_simDir * 0.3f;
-    if (s_simSoc <= 10.0f)  { s_simSoc = 10.0f;  s_simDir =  1.0f; s_simCurrent =  9.2f; }
-    if (s_simSoc >= 95.0f)  { s_simSoc = 95.0f;  s_simDir = -1.0f; s_simCurrent = -8.5f; }
+    if (s_simSoc <= 10.0f)  { s_simSoc = 10.0f;  s_simDir =  1.0f; }
+    if (s_simSoc >= 95.0f)  { s_simSoc = 95.0f;  s_simDir = -1.0f; }
+
+    if (s_simDir < 0) {
+        s_simCurrent = -8.5f;
+    } else {
+        s_simCurrent =  9.2f;
+    }
 
     float packV = 12.0f + (s_simSoc / 100.0f) * 4.2f;   // rough 4S pack
 
