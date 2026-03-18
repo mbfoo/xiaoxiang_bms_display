@@ -87,7 +87,22 @@ static void simUpdate() {
     b.nominalCapacity_Ah= 100.0f;
     b.cycleCount        = 42;
     b.stateOfCharge_pct = (uint8_t)s_simSoc;
-    b.fetStatus         = 0x03;   // both FETs on
+    // Respect FET requests so the limiter can be tested
+    uint8_t fetSt = 0x00;
+    if (s_fetChargeReq)    fetSt |= 0x01;
+    if (s_fetDischargeReq) fetSt |= 0x02;
+    b.fetStatus = fetSt;
+
+    // If charge FET is off, stop charging current in sim
+    if (!s_fetChargeReq && s_simCurrent > 0.0f) {
+        s_simCurrent = 0.0f;
+        Serial.println("[BMS] [sim] Charge FET OFF — charging current stopped");
+    }
+    // If discharge FET is off, stop discharge current
+    if (!s_fetDischargeReq && s_simCurrent < 0.0f) {
+        s_simCurrent = 0.0f;
+        Serial.println("[BMS] [sim] Discharge FET OFF — discharge current stopped");
+    }
     b.numCells          = 4;
     b.numNTC            = 1;
     b.temperature_C[0]  = 23.5f + sinf(now / 30000.0f) * 2.0f;
@@ -602,6 +617,15 @@ void bmsSetChargeFet(bool enable) {
     s_fetChargeReq = enable;
     s_fetDischargeReq = bmsdischargeFetOn();
 
+    if (s_simEnabled) {
+        // Apply immediately to sim data — no BLE needed
+        if (enable) s_data.basic.fetStatus |=  0x01;
+        else        s_data.basic.fetStatus &= ~0x01;
+        Serial.printf("[BMS] [sim] Charge FET set %s → fetStatus=0x%02X\n",
+                      enable ? "ON" : "OFF", s_data.basic.fetStatus);
+        return;
+    }
+
     if (s_state == BmsState::CONNECTED) {
         sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
         Serial.printf("[BMS] FET command queued, pending=%s\n",
@@ -615,6 +639,15 @@ void bmsSetChargeFet(bool enable) {
 void bmsSetDischargeFet(bool enable) {
     s_fetChargeReq    = bmsChargeFetOn();
     s_fetDischargeReq = enable;
+
+    if (s_simEnabled) {
+        if (enable) s_data.basic.fetStatus |=  0x02;
+        else        s_data.basic.fetStatus &= ~0x02;
+        Serial.printf("[BMS] [sim] Discharge FET set %s → fetStatus=0x%02X\n",
+                      enable ? "ON" : "OFF", s_data.basic.fetStatus);
+        return;
+    }
+
     if (s_state == BmsState::CONNECTED) sendFetCmd(s_fetChargeReq, s_fetDischargeReq);
     else { Serial.println("[BMS] [fet] Not connected – queuing discharge FET change"); s_fetPending = true; }
 }
