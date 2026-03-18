@@ -143,7 +143,7 @@ static void cbLimiterSwitch(lv_event_t* e) {
 }
 
 static void cbLimiterSocDropdown(lv_event_t* e) {
-    static const uint8_t kVals[] = {100, 95, 90, 85, 80};
+    static const uint8_t kVals[] = {100, 90, 80, 70, 60, 50};
     uint16_t idx = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e));
     if (idx >= 5) idx = 0;
     configSetMaxChargeSoc(kVals[idx]);
@@ -520,7 +520,7 @@ static void buildUi() {
     s_ddLimiterSoc = lv_dropdown_create(row0);
     lv_obj_set_pos(s_ddLimiterSoc, 228, 10);
     lv_obj_set_size(s_ddLimiterSoc, 84, 40);
-    lv_dropdown_set_options(s_ddLimiterSoc, "100%\n95%\n90%\n85%\n80%");
+    lv_dropdown_set_options(s_ddLimiterSoc, "100%\n90%\n80%\n70%\n60%\n50%");
     lv_dropdown_set_selected(s_ddLimiterSoc, 2);
     lv_obj_set_style_bg_color(s_ddLimiterSoc, C(COL_CARD), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_ddLimiterSoc, LV_OPA_COVER, LV_PART_MAIN);
@@ -914,7 +914,7 @@ static void updateSettingsTab() {
     s_suppressSwitchEvents = false;
 
     // Match dropdown to stored value
-    static const uint8_t kVals[] = {100, 95, 90, 85, 80};
+    static const uint8_t kVals[] = {100, 90, 80, 70, 60, 50};
     uint8_t stored = configGetMaxChargeSoc();
     uint16_t sel = 2; // default 90%
     for (uint16_t i = 0; i < 5; ++i) {
@@ -1039,7 +1039,7 @@ void displayApplyConfig() {
     else
         lv_obj_clear_state(s_swLimiter, LV_STATE_CHECKED);
 
-    static const uint8_t kSocVals[] = {100, 95, 90, 85, 80};
+    static const uint8_t kSocVals[] = {100, 90, 80, 70, 60, 50};
     uint8_t storedSoc = configGetMaxChargeSoc();
     uint8_t socIdx = 2;
     for (uint8_t i = 0; i < 5; i++) {
