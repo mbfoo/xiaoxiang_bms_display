@@ -19,12 +19,14 @@ static bool s_screenshotPending = false;
 // ─── /api/status ─────────────────────────────────────────────────────────────
 
 static void handleApiStatus() {
+    String wifi_ip = wifiGetIp();   // store before JSON
+
     DynamicJsonDocument doc(1024);
 
     doc["uptime_s"]    = millis() / 1000UL;
     doc["free_heap_b"] = ESP.getFreeHeap();
     doc["wifi"]["rssi"]   = wifiGetRssi();
-    doc["wifi"]["ip"]     = wifiGetIp();
+    doc["wifi"]["ip"]     = wifi_ip.c_str();
     doc["wifi"]["uptime"] = wifiGetUptime();
 
     doc["bms"]["connected"]  = bmsGetState() == BmsState::CONNECTED;
@@ -72,111 +74,174 @@ static void handleApiScreenshot() {
 // ─── /api/config GET ─────────────────────────────────────────────────────────
 
 static void handleApiConfigGet() {
-    DynamicJsonDocument doc(1024);
-
-    doc["wifi"]["ssid"]   = configGetWifiSsid();
-    doc["wifi"]["apSsid"] = configGetApSsid();
-
-    doc["bms"]["deviceName"]    = configGetBmsDeviceName();
-    doc["bms"]["pollInterval"]  = configGetBmsPollInterval();
-
-    doc["mqtt"]["enabled"]  = configGetMqttEnabled();
-    doc["mqtt"]["server"]   = configGetMqttServer();
-    doc["mqtt"]["port"]     = configGetMqttPort();
-    doc["mqtt"]["topic"]    = configGetMqttTopic();
-    doc["mqtt"]["interval"] = configGetMqttInterval();
-
-    doc["socLimit"]["enabled"]      = configGetSocLimitEnabled();
-    doc["socLimit"]["socLimitMax"]  = configGetMaxChargeSoc();
-
-    doc["estimator"]["tau"] = configGetEstTau();
-
-    doc["display"]["backlight"] = configGetBacklight();
-    doc["display"]["timeout"]   = configGetDisplayTimeout();
-
+    DynamicJsonDocument doc(2048);  // bigger for profiles
+    
+    // WiFi profiles
+    JsonArray wifi_profiles = doc.createNestedArray("wifiProfiles");
+    for (uint8_t i = 0; i < configGetWifiProfileCount(); i++) {
+        JsonObject prof = wifi_profiles.createNestedObject();
+        prof["ssid"] = configGetWifiProfile(i).ssid;
+        prof["hasPass"] = strlen(configGetWifiProfile(i).password) > 0;
+    }
+    doc["wifiProfileCount"] = configGetWifiProfileCount();
+    
+    // Other settings (unchanged)
+    doc["bmsDeviceName"] = configGetBmsDeviceName();
+    doc["bmsPollInterval"] = configGetBmsPollInterval();
+    doc["mqttEnabled"] = configGetMqttEnabled();
+    doc["mqttServer"] = configGetMqttServer();
+    doc["mqttPort"] = configGetMqttPort();
+    doc["mqttTopic"] = configGetMqttTopic();
+    doc["mqttInterval"] = configGetMqttInterval();
+    doc["socLimitEnabled"] = configGetSocLimitEnabled();
+    doc["socLimitMax"] = configGetMaxChargeSoc();
+    doc["estimatorTau"] = configGetEstTau();
+    doc["displayBacklight"] = configGetBacklight();
+    doc["displayTimeout"] = configGetDisplayTimeout();
+    doc["apEnabled"] = configGetApEnabled();
+    doc["apSsid"] = configGetApSsid();
+    
     String out;
     serializeJson(doc, out);
     s_srv->send(200, "application/json", out);
 }
 
 // ─── /api/config/save POST ───────────────────────────────────────────────────
-
 static void handleApiConfigSave() {
     auto arg = [&](const char* n) -> String {
-        return s_srv->hasArg(n) ? s_srv->arg(n) : String("");
+        return s_srv->hasArg(n) ? s_srv->arg(n) : String();
     };
 
-    // Snapshot for change detection
-    String   oldWifiSsid   = configGetWifiSsid();
-    String   oldWifiPass   = configGetWifiPassword();
-    bool     oldApEnabled  = configGetApEnabled();
-    String   oldApSsid     = configGetApSsid();
-    String   oldApPass     = configGetApPassword();
-    String   oldMqttServer = configGetMqttServer();
-    uint16_t oldMqttPort   = configGetMqttPort();
-    bool     oldMqttEn     = configGetMqttEnabled();
+    // Snapshot before save
+    // For WiFi: only care about the profile we're currently using
+    String currently_connected_ssid = wifiGetSsid();  // "" if not connected
+    bool old_ap_enabled  = configGetApEnabled();
+    String old_ap_ssid   = configGetApSsid();
+    String old_ap_pass   = configGetApPassword();
 
-    // WiFi
-    configSetWifiSsid(arg("wifiSsid").c_str());
-    String wifiPass = arg("wifiPassword");
-    if (wifiPass.length() > 0) configSetWifiPassword(wifiPass.c_str());
-    configSetApEnabled(arg("apEnabled") == "1");
-    configSetApSsid(arg("apSsid").c_str());
-    String apPass = arg("apPassword");
-    if (apPass.length() > 0) configSetApPassword(apPass.c_str());
+    // Find the current profile's password before overwriting
+    String old_connected_pass = "";
+    for (uint8_t i = 0; i < configGetWifiProfileCount(); i++) {
+        if (String(configGetWifiProfile(i).ssid) == currently_connected_ssid) {
+            old_connected_pass = configGetWifiProfile(i).password;
+            break;
+        }
+    }
 
-    // BMS
-    configSetBmsDeviceName(arg("bmsDeviceName").c_str());
-    String pollStr = arg("bmsPollInterval");
-    if (pollStr.length() > 0) configSetBmsPollInterval(pollStr.toInt());
+    String old_mqtt_server = configGetMqttServer();
+    uint16_t old_mqtt_port = configGetMqttPort();
+    bool old_mqtt_en       = configGetMqttEnabled();
 
-    // MQTT
+    // --- WiFi profiles ---
+    uint8_t new_wifi_count = 0;
+    for (uint8_t i = 0; i < MAX_WIFI_PROFILES; i++) {
+        String ssid_key = "wifiSsid" + String(i);
+        String pass_key = "wifiPass" + String(i);
+
+        if (s_srv->hasArg(ssid_key.c_str()) && s_srv->arg(ssid_key).length() > 0) {
+            String new_pass = s_srv->hasArg(pass_key.c_str()) ? s_srv->arg(pass_key) : "";
+            if (new_pass.length() > 0) {
+                configSetWifiProfile(i, s_srv->arg(ssid_key).c_str(), new_pass.c_str());
+            } else {
+                // Keep existing password
+                configSetWifiProfile(i, s_srv->arg(ssid_key).c_str(),
+                                     configGetWifiProfile(i).password);
+            }
+            new_wifi_count = i + 1;
+            Serial.printf("[API] WiFi profile #%d saved: '%s' (pass %s)\n",
+                          i, s_srv->arg(ssid_key).c_str(),
+                          new_pass.length() > 0 ? "updated" : "unchanged");
+        }
+    }
+    configSetWifiProfileCount(new_wifi_count);
+
+    // --- AP ---
+    bool new_ap_enabled = arg("apEnabled") == "1";
+    configSetApEnabled(new_ap_enabled);
+    if (s_srv->hasArg("apSsid"))     configSetApSsid(arg("apSsid").c_str());
+    String new_ap_pass = arg("apPassword");
+    if (new_ap_pass.length() > 0)   configSetApPassword(new_ap_pass.c_str());
+
+    // --- BMS ---
+    if (s_srv->hasArg("bmsDeviceName")) configSetBmsDeviceName(arg("bmsDeviceName").c_str());
+    String poll_str = arg("bmsPollInterval");
+    if (poll_str.length()) configSetBmsPollInterval(poll_str.toInt());
+
+    // --- MQTT ---
     configSetMqttEnabled(arg("mqttEnabled") == "1");
-    configSetMqttServer(arg("mqttServer").c_str());
-    String mqttPort = arg("mqttPort");
-    if (mqttPort.length() > 0) configSetMqttPort(mqttPort.toInt());
-    configSetMqttTopic(arg("mqttTopic").c_str());
-    String mqttInterval = arg("mqttInterval");
-    if (mqttInterval.length() > 0) configSetMqttInterval(mqttInterval.toInt());
+    if (s_srv->hasArg("mqttServer"))  configSetMqttServer(arg("mqttServer").c_str());
+    String mqtt_port = arg("mqttPort");
+    if (mqtt_port.length()) configSetMqttPort(mqtt_port.toInt());
+    if (s_srv->hasArg("mqttTopic"))   configSetMqttTopic(arg("mqttTopic").c_str());
+    String mqtt_interval = arg("mqttInterval");
+    if (mqtt_interval.length()) configSetMqttInterval(mqtt_interval.toInt());
 
-    // SOC limiter
+    // --- SOC limiter ---
     configSetSocLimitEnabled(arg("socLimitEnabled") == "1");
     String soc = arg("socLimitMax");
-    if (soc.length() > 0) configSetMaxChargeSoc((uint8_t)soc.toInt());
+    if (soc.length()) configSetMaxChargeSoc((uint8_t)soc.toInt());
 
-    // Estimator
-    String tauStr = arg("estTau");
-    if (tauStr.length() > 0) {
-        float tau = tauStr.toFloat();
+    // --- Estimator ---
+    String tau_str = arg("estTau");
+    if (tau_str.length()) {
+        float tau = tau_str.toFloat();
         configSetEstTau(tau);
         batEstSetTau(tau);
     }
 
-    // display
+    // --- Display ---
     String dto = arg("displayTimeout");
-    if (dto.length() > 0) configSetDisplayTimeout((uint16_t)dto.toInt());
+    if (dto.length()) configSetDisplayTimeout((uint16_t)dto.toInt());
 
     configSave();
     socLimiterApplyConfig();
 
-    bool wifiChanged = (oldWifiSsid  != configGetWifiSsid())    ||
-                       (oldWifiPass  != configGetWifiPassword()) ||
-                       (oldApEnabled != configGetApEnabled())    ||
-                       (oldApSsid    != configGetApSsid())       ||
-                       (oldApPass    != configGetApPassword());
+    // ── WiFi change detection ─────────────────────────────────────────────
+    // Find the new password for the currently connected SSID (if still in list)
+    String new_connected_pass = "";
+    bool connected_ssid_still_exists = false;
+    for (uint8_t i = 0; i < configGetWifiProfileCount(); i++) {
+        if (String(configGetWifiProfile(i).ssid) == currently_connected_ssid) {
+            new_connected_pass = configGetWifiProfile(i).password;
+            connected_ssid_still_exists = true;
+            break;
+        }
+    }
 
-    bool mqttChanged = (oldMqttServer != configGetMqttServer()) ||
-                       (oldMqttPort   != configGetMqttPort())   ||
-                       (oldMqttEn     != configGetMqttEnabled());
+    bool ap_changed = (old_ap_enabled != new_ap_enabled)
+                   || (old_ap_ssid != configGetApSsid())
+                   || (new_ap_pass.length() > 0 && new_ap_pass != old_ap_pass);
 
-    if (wifiChanged) wifiApplyConfig();
-    if (mqttChanged) mqttApplyConfig();
+    bool current_connection_changed =
+        !wifiIsConnected()                          // not connected → try connecting
+        || !connected_ssid_still_exists             // our SSID was removed from profiles
+        || (new_connected_pass != old_connected_pass); // our password changed
+
+    bool wifi_changed = ap_changed || current_connection_changed;
+
+    // ── Apply ─────────────────────────────────────────────────────────────
+    if (wifi_changed) {
+        Serial.printf("[API] WiFi change detected (ap=%s conn=%s) – applying\n",
+                      ap_changed ? "yes" : "no",
+                      current_connection_changed ? "yes" : "no");
+        wifiApplyConfig();
+    } else {
+        Serial.printf("[API] WiFi unchanged for current connection '%s' – no reconnect\n",
+                      currently_connected_ssid.c_str());
+    }
+
+    bool mqtt_changed = (old_mqtt_server != configGetMqttServer())
+                     || (old_mqtt_port   != configGetMqttPort())
+                     || (old_mqtt_en     != configGetMqttEnabled());
+    if (mqtt_changed) mqttApplyConfig();
 
     displayApplyConfig();
-
     s_srv->send(200, "text/plain", "OK");
-    Serial.printf("[API] Config saved (wifi=%d mqtt=%d)\n", wifiChanged, mqttChanged);
+    Serial.printf("[API] Config saved  wifi=%s  mqtt=%s\n",
+                  wifi_changed ? "CHANGED" : "unchanged",
+                  mqtt_changed ? "CHANGED" : "unchanged");
 }
+
 
 // ─── /api/mqtt/publish POST ──────────────────────────────────────────────────
 
@@ -285,20 +350,26 @@ static void handleApiData() {
     jLim["threshold"]= socLimiterGetThreshold();
     jLim["resumeAt"] = socLimiterGetResumeAt();
 
-    JsonObject jWifi   = doc.createNestedObject("wifi");
+    // Store String temporaries BEFORE building JSON — prevents dangling pointers
+    String wifi_ssid   = wifiGetSsid();
+    String wifi_ip     = wifiGetIp();
+    String wifi_ap_ip  = wifiGetApIp();
+    String uptime_str  = uptimeString();
+
+    JsonObject jWifi = doc.createNestedObject("wifi");
     jWifi["state"]     = wifiStateStr();
     jWifi["connected"] = wifiIsConnected();
-    jWifi["ip"]        = wifiGetIp();
-    jWifi["ssid"]      = wifiGetSsid();
+    jWifi["ip"]        = wifi_ip.c_str();
+    jWifi["ssid"]      = wifi_ssid.c_str();
     jWifi["rssi"]      = wifiGetRssi();
     jWifi["uptime"]    = wifiGetUptime();
     jWifi["apEnabled"] = configGetApEnabled();
-    jWifi["apSsid"]    = configGetApSsid();
-    jWifi["apIp"]      = wifiIsAp() ? wifiGetApIp() : String("--");
+    jWifi["apSsid"]    = configGetApSsid();      // const char* from EEPROM — safe
+    jWifi["apIp"]      = wifi_ap_ip.c_str();
     jWifi["mode"]      = wifiIsAp() ? "AP" : "STA";
 
-    JsonObject jMcu    = doc.createNestedObject("mcu");
-    jMcu["uptime"]     = uptimeString();
+    JsonObject jMcu = doc.createNestedObject("mcu");
+    jMcu["uptime"]     = uptime_str.c_str();
     jMcu["freeHeap"]   = ESP.getFreeHeap();
     jMcu["heapSize"]   = ESP.getHeapSize();
     jMcu["cpuFreqMHz"] = ESP.getCpuFreqMHz();

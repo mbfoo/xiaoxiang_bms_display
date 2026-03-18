@@ -908,9 +908,9 @@ static void updateInfoTab() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void updateSettingsTab() {
-    Serial.printf("[DISP] updateSettingsTab: limiter=%s  charge_fet=%s\n",
-                  configGetSocLimitEnabled() ? "on" : "off",
-                  bmsChargeFetOn() ? "on" : "off");
+    // Serial.printf("[DISP] updateSettingsTab: limiter=%s  charge_fet=%s\n",
+    //               configGetSocLimitEnabled() ? "on" : "off",
+    //               bmsChargeFetOn() ? "on" : "off");
 
     configGetSocLimitEnabled()
         ? lv_obj_add_state(s_swLimiter, LV_STATE_CHECKED)
