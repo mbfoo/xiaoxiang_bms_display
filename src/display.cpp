@@ -139,7 +139,7 @@ static void lvglTickCb(void*) { lv_tick_inc(LVGL_TICK_PERIOD_MS); }
 
 static void cbLimiterSwitch(lv_event_t* e) {
     bool on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
-    configSetSocLimitEnabled(on); configSave(); socLimiterApplyConfig();
+    socLimiterSetEnabled(on);  // saves to EEPROM + applies
 }
 
 static void cbLimiterSocDropdown(lv_event_t* e) {
@@ -151,26 +151,13 @@ static void cbLimiterSocDropdown(lv_event_t* e) {
 }
 
 static void cbChargeSwitch(lv_event_t* e) {
-    if (s_suppressSwitchEvents) {
-        Serial.println("[DISP] cbChargeSwitch: suppressed");
-        return;
-    }
-
+    if (s_suppressSwitchEvents) return;
     bool target_on = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
-    Serial.printf("[DISP] cbChargeSwitch: target=%s  limiter_action=%s\n",
-                  target_on ? "ON" : "OFF",
-                  socLimiterIsInLimiterAction() ? "true" : "false");
-
-    if (!socLimiterIsInLimiterAction()) {
-        Serial.println("[DISP] cbChargeSwitch: calling socLimiterSetManualOverride()");
-        socLimiterSetManualOverride();
-    } else {
-        Serial.println("[DISP] cbChargeSwitch: limiter action active, skipping override");
-    }
-
-    Serial.printf("[DISP] cbChargeSwitch: sending bmsSetChargeFet(%s)\n", target_on ? "true" : "false");
+    Serial.printf("[DISP] cbChargeSwitch: target=%s\n", target_on ? "ON" : "OFF");
+    socLimiterManualFetOverride();  // suspend limiter in RAM if it was active
     bmsSetChargeFet(target_on);
 }
+
 
 
 static void cbDischargeSwitch(lv_event_t* e) {
@@ -625,7 +612,7 @@ static void updateMainTab() {
         {
             char dirBuf[32];
             if (P > 5.0f) {
-                if (configGetSocLimitEnabled() && !socLimiterIsManualOverride())
+                if (configGetSocLimitEnabled())
                     snprintf(dirBuf, sizeof(dirBuf),
                         "Charging to %d%%", socLimiterGetThreshold());
                 else

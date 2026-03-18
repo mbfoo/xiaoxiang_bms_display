@@ -177,7 +177,7 @@ static void handleApiConfigSave() {
     if (mqtt_interval.length()) configSetMqttInterval(mqtt_interval.toInt());
 
     // --- SOC limiter ---
-    configSetSocLimitEnabled(arg("socLimitEnabled") == "1");
+    socLimiterSetEnabled(arg("socLimitEnabled") == "1");
     String soc = arg("socLimitMax");
     if (soc.length()) configSetMaxChargeSoc((uint8_t)soc.toInt());
 
@@ -194,7 +194,7 @@ static void handleApiConfigSave() {
     if (dto.length()) configSetDisplayTimeout((uint16_t)dto.toInt());
 
     configSave();
-    socLimiterApplyConfig();
+    // socLimiterApplyConfig();
 
     // ── WiFi change detection ─────────────────────────────────────────────
     // Find the new password for the currently connected SSID (if still in list)
@@ -385,11 +385,8 @@ static void handleApiFet() {
     bool changed = false;
 
     if (s_srv->hasArg("charge")) {
-        bool on = (s_srv->arg("charge") == "1");
-        Serial.printf("[WEB] FET charge -> %s\n", on ? "ON" : "OFF");
-        if (!socLimiterIsInLimiterAction()) {
-            socLimiterSetManualOverride();
-        }
+        bool on = s_srv->arg("charge") == "1";
+        socLimiterManualFetOverride();  // suspend limiter if active
         bmsSetChargeFet(on);
         changed = true;
     }
