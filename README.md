@@ -1,4 +1,4 @@
-# BMS Monitor
+# JBD/Xiaoxiang BMS Display
 
 A firmware for monitoring and managing a **JBD/Xiaoxiang BLE BMS** (battery management system), running on the **Waveshare ESP32-C6 Touch LCD 1.47** development board.
 I personally use it in combination with a **MOSEWORTH LiFePO4 12V** battery i got from Aliexpress.
@@ -31,8 +31,12 @@ I personally use it in combination with a **MOSEWORTH LiFePO4 12V** battery i go
 
 ```bash
 # Clone the repo
-git clone https://github.com/mbfoo/bms-interface
-cd bms-interface
+git clone https://github.com/mbfoo/xiaoxiang_bms_display
+cd xiaoxiang_bms_display
+
+# Copy and edit defaults in config.h.sample
+cp src/config.h.sample src/config.h
+vim src/config.h
 
 # Build and flash (PlatformIO)
 pio run --target upload
