@@ -100,6 +100,14 @@ static void handleApiConfigGet() {
     doc["displayTimeout"] = configGetDisplayTimeout();
     doc["apEnabled"] = configGetApEnabled();
     doc["apSsid"] = configGetApSsid();
+    doc["mqttTlsEnabled"] = configGetMqttTlsEnabled();
+    doc["mqttUsername"]   = configGetMqttUsername();
+    // Never send the password back — send a boolean instead
+    doc["mqttHasPassword"] = strlen(configGetMqttPassword()) > 0;
+    // Indicate if a CA cert is stored
+    char certBuf[8];
+    configGetMqttCaCert(certBuf, sizeof(certBuf));
+    doc["mqttHasCaCert"] = strlen(certBuf) > 0;
     
     String out;
     serializeJson(doc, out);
@@ -131,6 +139,7 @@ static void handleApiConfigSave() {
     String old_mqtt_server = configGetMqttServer();
     uint16_t old_mqtt_port = configGetMqttPort();
     bool old_mqtt_en       = configGetMqttEnabled();
+    bool old_mqtt_tls      = configGetMqttTlsEnabled();
 
     // --- WiFi profiles ---
     uint8_t new_wifi_count = 0;
@@ -175,6 +184,16 @@ static void handleApiConfigSave() {
     if (s_srv->hasArg("mqttTopic"))   configSetMqttTopic(arg("mqttTopic").c_str());
     String mqtt_interval = arg("mqttInterval");
     if (mqtt_interval.length()) configSetMqttInterval(mqtt_interval.toInt());
+    if (s_srv->hasArg("mqttUsername"))
+        configSetMqttUsername(arg("mqttUsername").c_str());
+    String mqttPass = arg("mqttPassword");
+    if (mqttPass.length() > 0)
+        configSetMqttPassword(mqttPass.c_str());
+    configSetMqttTlsEnabled(arg("mqttTlsEnabled") == "1");
+    if (s_srv->hasArg("mqttCaCert")) {
+        String cert = arg("mqttCaCert");
+        configSetMqttCaCert(cert.c_str());
+    }
 
     // --- SOC limiter ---
     socLimiterSetEnabled(arg("socLimitEnabled") == "1");
@@ -232,7 +251,8 @@ static void handleApiConfigSave() {
 
     bool mqtt_changed = (old_mqtt_server != configGetMqttServer())
                      || (old_mqtt_port   != configGetMqttPort())
-                     || (old_mqtt_en     != configGetMqttEnabled());
+                     || (old_mqtt_en     != configGetMqttEnabled())
+                     || (old_mqtt_tls    != configGetMqttTlsEnabled());
     if (mqtt_changed) mqttApplyConfig();
 
     displayApplyConfig();
@@ -298,7 +318,8 @@ static const char* wifiStateStr() {
 
 
 static void handleApiData() {
-    StaticJsonDocument<2048> doc;
+    // StaticJsonDocument<2048> doc;
+    DynamicJsonDocument doc(2048);
 
     const BmsData& bms = bmsGetData();
     JsonObject jBms    = doc.createNestedObject("bms");

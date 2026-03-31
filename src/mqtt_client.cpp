@@ -6,11 +6,13 @@
 #include "soc_limiter.h"
 #include "watchdog.h"
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
 // ─── Internal objects ─────────────────────────────────────────────────────────
 static WiFiClient    s_wifiClient;
+static WiFiClientSecure* s_wifiClientSecure = nullptr;
 static PubSubClient  s_mqtt(s_wifiClient);
 
 // ─── Internal state ───────────────────────────────────────────────────────────
@@ -19,6 +21,8 @@ static uint32_t  s_lastConnectMs   = 0;
 static uint32_t  s_lastPublishMs   = 0;
 static uint32_t  s_publishCount    = 0;
 static bool      s_publishPending  = false;
+
+static char s_caCert[MQTT_CA_CERT_MAX_LEN];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -142,34 +146,76 @@ static void publishAll() {
 
 static void beginConnect() {
     const char* server = configGetMqttServer();
-    Serial.printf("[MQTT] Connecting to %s:%d  id=\"%s\"\n",
-                  server, configGetMqttPort(), MQTT_CLIENT_ID);
+
+    if (configGetMqttTlsEnabled() && ESP.getFreeHeap() < 48000) {
+    Serial.printf("[MQTT] Insufficient heap for TLS (%lu bytes free), retry later\n",
+                  ESP.getFreeHeap());
+    s_state = MqttState::DISCONNECTED;
+    s_lastConnectMs = millis();
+    return;
+}
+
+    if (configGetMqttTlsEnabled()) {
+        // Tear down previous instance first to free memory before allocating new one
+        if (s_wifiClientSecure) {
+            delete s_wifiClientSecure;
+            s_wifiClientSecure = nullptr;
+        }
+        Serial.printf("[MQTT] Free heap before TLS alloc: %lu\n", ESP.getFreeHeap());
+        s_wifiClientSecure = new WiFiClientSecure();
+        if (!s_wifiClientSecure) {
+            Serial.println("[MQTT] Failed to allocate WiFiClientSecure");
+            s_state = MqttState::DISCONNECTED;
+            s_lastConnectMs = millis();
+            return;
+        }
+        
+        configGetMqttCaCert(s_caCert, sizeof(s_caCert));
+        if (strlen(s_caCert) > 0) {
+            s_wifiClientSecure->setCACert(s_caCert);
+        } else {
+            s_wifiClientSecure->setInsecure();
+        }
+        s_mqtt.setClient(*s_wifiClientSecure);
+    } else {
+        // Free the secure client if TLS was previously used
+        if (s_wifiClientSecure) {
+            delete s_wifiClientSecure;
+            s_wifiClientSecure = nullptr;
+        }
+        s_mqtt.setClient(s_wifiClient);
+    }
+
+    Serial.printf("[MQTT] Connecting to %s:%d  tls=%s  id=\"%s\"\n",
+                  server, configGetMqttPort(),
+                  configGetMqttTlsEnabled() ? "YES" : "NO", MQTT_CLIENT_ID);
 
     s_mqtt.setServer(server, configGetMqttPort());
     s_mqtt.setKeepAlive(60);
-    s_mqtt.setSocketTimeout(5);    // non-blocking: give up TCP after 5 s
+    s_mqtt.setSocketTimeout(10);   // TLS handshake needs a bit more time
 
-    // Last-will: publish "offline" to status topic if we disconnect ungracefully
+    const char* user = strlen(configGetMqttUsername()) > 0
+                       ? configGetMqttUsername() : nullptr;
+    const char* pass = strlen(configGetMqttPassword()) > 0
+                       ? configGetMqttPassword() : nullptr;
+
     String statusTopic = topic("status");
     bool ok = s_mqtt.connect(
         MQTT_CLIENT_ID,
-        nullptr,                       // no username
-        nullptr,                       // no password
-        statusTopic.c_str(),           // LWT topic
-        0,                             // LWT QoS
-        true,                          // LWT retain
-        "offline"                      // LWT message
+        user,                          // username (or nullptr)
+        pass,                          // password (or nullptr)
+        statusTopic.c_str(),
+        0, true, "offline"
     );
 
     if (ok) {
         Serial.printf("[MQTT] Connected to %s\n", server);
         s_state = MqttState::CONNECTED;
-        // Publish immediately after connect
         s_publishPending = true;
     } else {
         Serial.printf("[MQTT] Connect failed  rc=%d  retry in %lus\n",
                       s_mqtt.state(), MQTT_CONNECT_RETRY_MS / 1000UL);
-        s_state        = MqttState::DISCONNECTED;
+        s_state         = MqttState::DISCONNECTED;
         s_lastConnectMs = millis();
     }
 }
@@ -265,6 +311,10 @@ void mqttTask() {
 // ═══════════════════════════════════════════════════════════════════════════════
 void mqttApplyConfig() {
     if (s_mqtt.connected()) s_mqtt.disconnect();
+    if (s_wifiClientSecure) {
+        delete s_wifiClientSecure;
+        s_wifiClientSecure = nullptr;
+    }
     if (!configGetMqttEnabled() || !serverConfigured()) {
         s_state = MqttState::MQTT_DISABLED;
         Serial.println("[MQTT] Disabled by config apply");

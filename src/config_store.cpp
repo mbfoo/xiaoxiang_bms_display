@@ -2,7 +2,7 @@
 #include "config.h"
 #include "EEPROM.h"
 
-#define EEPROM_SIZE (sizeof(ConfigData))
+#define EEPROM_SIZE (sizeof(ConfigData) + MQTT_CA_CERT_MAX_LEN)
 
 static ConfigData s_cfg;
 
@@ -15,10 +15,21 @@ static void applyDefaults() {
     configSetWifiProfile(0, CONFIG_WIFI_SSID, CONFIG_WIFI_PASSWORD);
     s_cfg.wifiProfileCount = 2;  // adjust based on your defaults
     
+    
     // Other defaults (unchanged)
     strncpy(s_cfg.bmsDeviceName, CONFIG_BMS_BLE_NAME, sizeof(s_cfg.bmsDeviceName) - 1);
     strncpy(s_cfg.mqttServer, CONFIG_MQTT_SERVER, sizeof(s_cfg.mqttServer) - 1);
     strncpy(s_cfg.mqttTopic, CONFIG_MQTT_TOPIC, sizeof(s_cfg.mqttTopic) - 1);
+
+    s_cfg.mqttTlsEnabled = false;
+    memset(s_cfg.mqttUsername, 0, sizeof(s_cfg.mqttUsername));
+    memset(s_cfg.mqttPassword, 0, sizeof(s_cfg.mqttPassword));
+    // Clear CA cert region in EEPROM
+    {
+        char empty[MQTT_CA_CERT_MAX_LEN] = {};
+        EEPROM.put(MQTT_CA_CERT_EEPROM_OFFSET, empty);
+    }
+
     s_cfg.maxChargeSoc = CONFIG_MAX_CHARGE_SOC;
     s_cfg.socLimitEnabled = CONFIG_SOC_LIMIT_ENABLED;
     
@@ -51,6 +62,8 @@ void configInit() {
         s_cfg.bmsDeviceName[sizeof(s_cfg.bmsDeviceName)-1] = 0;
         s_cfg.mqttServer[sizeof(s_cfg.mqttServer)-1] = 0;
         s_cfg.mqttTopic[sizeof(s_cfg.mqttTopic)-1] = 0;
+        s_cfg.mqttUsername[sizeof(s_cfg.mqttUsername)-1] = 0;
+        s_cfg.mqttPassword[sizeof(s_cfg.mqttPassword)-1] = 0;
         s_cfg.apSsid[sizeof(s_cfg.apSsid)-1] = 0;
         s_cfg.apPassword[sizeof(s_cfg.apPassword)-1] = 0;
         
@@ -101,6 +114,9 @@ const WifiProfile& configGetWifiProfile(uint8_t idx) {
 const char* configGetBmsDeviceName() { return s_cfg.bmsDeviceName; }
 const char* configGetMqttServer() { return s_cfg.mqttServer; }
 const char* configGetMqttTopic() { return s_cfg.mqttTopic; }
+bool        configGetMqttTlsEnabled() { return s_cfg.mqttTlsEnabled; }
+const char* configGetMqttUsername()   { return s_cfg.mqttUsername; }
+const char* configGetMqttPassword()   { return s_cfg.mqttPassword; }
 uint8_t configGetMaxChargeSoc() { return s_cfg.maxChargeSoc; }
 bool configGetSocLimitEnabled() { return s_cfg.socLimitEnabled; }
 bool configGetApEnabled() { return s_cfg.apEnabled; }
@@ -113,6 +129,13 @@ bool configGetMqttEnabled() { return s_cfg.mqttEnabled; }
 uint16_t configGetMqttPort() { return s_cfg.mqttPort; }
 uint16_t configGetMqttInterval() { return s_cfg.mqttInterval; }
 uint16_t configGetDisplayTimeout() { return s_cfg.displayTimeout; }
+
+void configGetMqttCaCert(char* buf, size_t bufLen) {
+    size_t n = (bufLen < MQTT_CA_CERT_MAX_LEN) ? bufLen : MQTT_CA_CERT_MAX_LEN;
+    for (size_t i = 0; i < n; i++)
+        buf[i] = EEPROM.read(MQTT_CA_CERT_EEPROM_OFFSET + i);
+    buf[n - 1] = '\0';
+}
 
 // Setters
 void configSetWifiProfile(uint8_t idx, const char* ssid, const char* pass) {
@@ -169,4 +192,22 @@ void configSetMqttInterval(uint16_t v) {
 }
 void configSetDisplayTimeout(uint16_t v) { 
     s_cfg.displayTimeout = (v < 5) ? 5 : (v > 360000 ? 360000 : v); 
+}
+
+void configSetMqttTlsEnabled(bool v) { s_cfg.mqttTlsEnabled = v; }
+void configSetMqttUsername(const char* v) {
+    strncpy(s_cfg.mqttUsername, v ? v : "", sizeof(s_cfg.mqttUsername) - 1);
+    s_cfg.mqttUsername[sizeof(s_cfg.mqttUsername)-1] = 0;
+}
+void configSetMqttPassword(const char* v) {
+    strncpy(s_cfg.mqttPassword, v ? v : "", sizeof(s_cfg.mqttPassword) - 1);
+    s_cfg.mqttPassword[sizeof(s_cfg.mqttPassword)-1] = 0;
+}
+void configSetMqttCaCert(const char* pem) {
+    size_t n = strlen(pem);
+    if (n >= MQTT_CA_CERT_MAX_LEN) n = MQTT_CA_CERT_MAX_LEN - 1;
+    for (size_t i = 0; i < n; i++)
+        EEPROM.write(MQTT_CA_CERT_EEPROM_OFFSET + i, pem[i]);
+    EEPROM.write(MQTT_CA_CERT_EEPROM_OFFSET + n, 0);
+    EEPROM.commit();
 }

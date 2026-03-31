@@ -135,6 +135,19 @@
     margin-bottom: 2px;
   }
   .profile-row label { margin-top: 0; }
+  textarea {
+    display: block;
+    width: 100%;
+    padding: 9px 11px;
+    background: #0F172A;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    color: #F1F5F9;
+    font-size: 13px;
+    font-family: monospace;
+    resize: vertical;
+  }
+  textarea:focus { outline: none; border-color: #38BDF8; }
 </style>
 
 </head>
@@ -189,6 +202,23 @@
       <input type="text" name="mqttServer">
       <label>Port</label>
       <input type="number" name="mqttPort" min="1" max="65535">
+      
+      <div class="row" style="margin-top:14px">
+        <label>Enable TLS (MQTTS, port 8883)</label>
+        <label class="toggle">
+          <input type="checkbox" name="mqttTlsEnabled" id="mqttTlsEnabled">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <label>Username</label>
+      <input type="text" name="mqttUsername" autocomplete="off" placeholder="optional">
+      <label>Password</label>
+      <input type="password" name="mqttPassword" placeholder="unchanged">
+      <label>CA Certificate (PEM)</label>
+      <textarea name="mqttCaCert" rows="7"
+        placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----&#10;(leave blank to keep existing or skip verification)"></textarea>
+      <div class="hint" id="mqttCaCertHint"></div>
+
       <label>Topic</label>
       <input type="text" name="mqttTopic">
       <label>Publish interval (s)</label>
@@ -292,6 +322,16 @@ async function loadConfig() {
         f.querySelector('[name=mqttPort]').value      = d.mqttPort ?? 1883;
         f.querySelector('[name=mqttTopic]').value     = d.mqttTopic ?? '';
         f.querySelector('[name=mqttInterval]').value  = d.mqttInterval ?? 30;
+        f.querySelector('[name=mqttTlsEnabled]').checked = d.mqttTlsEnabled ?? false;
+        f.querySelector('[name=mqttUsername]').value      = d.mqttUsername ?? '';
+        // Never pre-fill password — show a hint if one is stored
+        const passHint = f.querySelector('[name=mqttPassword]');
+        passHint.placeholder = d.mqttHasPassword ? 'unchanged (stored)' : 'no password set';
+        // Show CA cert status
+        const certHint = document.getElementById('mqttCaCertHint');
+        if (certHint) certHint.textContent = d.mqttHasCaCert
+            ? '✓ A CA certificate is stored. Paste a new PEM to replace it.'
+            : 'No CA certificate stored — connection will not be verified (insecure).';
 
         // SOC Limiter
         f.querySelector('[name=socLimitEnabled]').checked = d.socLimitEnabled ?? false;
@@ -336,7 +376,7 @@ document.getElementById('form').addEventListener('submit', async e => {
         const data = new URLSearchParams(new FormData(e.target));
 
         // Checkboxes: ensure 0 when unchecked
-        ['mqttEnabled', 'socLimitEnabled', 'apEnabled'].forEach(n => {
+        ['mqttEnabled', 'mqttTlsEnabled', 'socLimitEnabled', 'apEnabled'].forEach(n => {
             if (!e.target.querySelector(`[name=${n}]`).checked) data.set(n, '0');
             else data.set(n, '1');
         });
