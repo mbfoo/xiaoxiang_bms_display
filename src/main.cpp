@@ -17,6 +17,10 @@ void setup() {
     Serial.begin(115200);
     Serial.println("[MAIN] Booting...");
 
+    Serial.printf("[MAIN] Heap at boot: %lu free, %lu min-free, %lu largest-block\n",
+    ESP.getFreeHeap(),
+    ESP.getMinFreeHeap(),
+    ESP.getMaxAllocHeap());
     
     // Config must be loaded before any module that depends on it
     configInit();
@@ -77,6 +81,11 @@ void loop() {
                         bmsGetTemperature(0),
                         bmsGetCellVoltage(0));
         }
+
+        Serial.printf("[MAIN] Free heap: %lu  Min ever: %lu  Largest block: %lu\n",
+            ESP.getFreeHeap(),
+            ESP.getMinFreeHeap(),
+            ESP.getMaxAllocHeap());
     }
 
 }

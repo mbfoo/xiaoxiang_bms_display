@@ -47,7 +47,7 @@
 #define LV_DRAW_COMPLEX   1
 
 // Subpixel rendering – disable this if you see colour fringes on small text
-#define LV_FONT_SUBPX_EN  1   // set to 0 to use plain alpha AA instead
+#define LV_FONT_SUBPX_EN  0   // set to 0 to use plain alpha AA instead
 
 // Only relevant if SUBPX_EN=1 – must match panel physical stripe order
 #define LV_FONT_SUBPX_BGR 0   // 0 = RGB order, 1 = BGR order

@@ -5,13 +5,13 @@
 #define HISTORY_TIER_COUNT      3
 
 #define HISTORY_T0_INTERVAL_S   10      // sample every 10 s
-#define HISTORY_T0_CAPACITY     360     // 10s × 360 = 1 hour
+#define HISTORY_T0_CAPACITY     180     // 10s × 180 = 0.5 hour
 
 #define HISTORY_T1_INTERVAL_S   60      // 1 min
-#define HISTORY_T1_CAPACITY     1440    // 1min × 1440 = 24 hours
+#define HISTORY_T1_CAPACITY     720    // 1min × 720 = 12 hours
 
 #define HISTORY_T2_INTERVAL_S   600     // 10 min
-#define HISTORY_T2_CAPACITY     1008    // 10min × 1008 = 7 days
+#define HISTORY_T2_CAPACITY     288    // 10min × 288 = 2 days
 
 // ─── Data point ───────────────────────────────────────────────────────────────
 // 17 bytes packed — 2808 total points × 17 = ~47 KB static RAM
